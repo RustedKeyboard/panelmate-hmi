@@ -1,0 +1,33 @@
+{
+  "project_file": "sample_project.json",
+  "database_path": "hmi_logs.sqlite3",
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8000
+  },
+  "polling": {
+    "interval_ms": 200,
+    "reconnect_delay_ms": 2000
+  },
+  "watchdog": {
+    "momentary_timeout_ms": 400,
+    "check_interval_ms": 50
+  },
+  "driver": {
+    "type": "mock",
+    "mock": {
+      "simulate_process": true
+    },
+    "pycomm3_dhplus": {
+      "path": "192.168.1.10/bp/3/a/12",
+      "init_tags": false,
+      "timeout": 5.0
+    },
+    "opcua": {
+      "endpoint": "opc.tcp://192.168.1.20:4840",
+      "namespace_index": 2,
+      "topic_prefix": "[Line4_PLC5]",
+      "timeout": 5.0
+    }
+  }
+}

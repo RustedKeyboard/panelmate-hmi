@@ -1,0 +1,440 @@
+================================================================================
+PANELMATE POWER PRO CONFIGURATION REPORT
+================================================================================
+PROJECT NAME: Line 4 Mixing & Conveyor Control
+MODEL: PanelMate Power Pro 1700
+DEFAULT PAGE: 1
+
+================================================================================
+MESSAGE LIBRARY
+================================================================================
+MSG 101: SYSTEM READY
+MSG 102: MOTOR RUNNING
+MSG 103: MOTOR STOPPED
+MSG 104: MIXER RUNNING
+MSG 105: MIXER STANDBY
+MSG 106: VALVE OPEN
+MSG 107: VALVE CLOSED
+MSG 108: AUTO MODE
+MSG 109: MANUAL MODE
+MSG 201: EMERGENCY STOP ACTIVE
+MSG 202: SAFETY GUARD DOOR OPEN
+MSG 203: MAIN MOTOR OVERLOAD TRIP
+MSG 204: MIX TANK HIGH LEVEL (>= 85%)
+MSG 205: TANK HIGH TEMPERATURE (>= 95 C)
+MSG 206: CONVEYOR OVERSPEED (> 1500 RPM)
+
+================================================================================
+ALARM DEFINITIONS
+================================================================================
+ALARM ALM_001 | CODE 201 | PRIORITY CRITICAL | EXPR [PLC1]B3:0/7 == 1 | MSG 201
+ALARM ALM_002 | CODE 202 | PRIORITY CRITICAL | EXPR [PLC1]B3:0/8 == 1 | MSG 202
+ALARM ALM_003 | CODE 203 | PRIORITY HIGH     | EXPR [PLC1]B3:0/9 == 1 | MSG 203
+ALARM ALM_004 | CODE 204 | PRIORITY HIGH     | EXPR [PLC1]F8:2 >= 85.0 | MSG 204
+ALARM ALM_005 | CODE 205 | PRIORITY MEDIUM   | EXPR [PLC1]F8:3 >= 95.0 | MSG 205
+ALARM ALM_006 | CODE 206 | PRIORITY MEDIUM   | EXPR [PLC1]N7:10 > 1500 | MSG 206
+
+================================================================================
+PAGE 1: Main Conveyor & Mixer
+================================================================================
+GRID: 12x8
+BG: #0f172a
+PRIMITIVE RECT x=0, y=1, w=9, h=4, fill=#131c2e, stroke=#293548, stroke_width=1
+PRIMITIVE RECT x=9, y=1, w=3, h=4, fill=#131c2e, stroke=#293548, stroke_width=1
+PRIMITIVE LINE x1=0, y1=5, x2=12, y2=5, stroke=#334155, stroke_width=2
+
+TEMPLATE p1_alarm_banner TYPE alarm_banner
+  NAME: Active Alarm Banner
+  POS 0,0 SIZE 12,1
+  OPTIONS: show_ack=true, max_visible=2
+END TEMPLATE
+
+TEMPLATE p1_motor_ind TYPE indicator
+  NAME: Main Drive Motor
+  POS 0,1 SIZE 3,2
+  TAGS: [PLC1]B3:0/1, [PLC1]B3:0/7, [PLC1]B3:0/9
+  STATE 1: EXPR B3:0/7 == 1 | LABEL "E-STOP ACTIVE" | MSG 201 | FG WHITE | BG RED | BLINK YES
+  STATE 2: EXPR B3:0/9 == 1 | LABEL "OVERLOAD TRIP" | MSG 203 | FG DARK_TEXT | BG AMBER | BLINK YES
+  STATE 3: EXPR B3:0/1 == 1 | LABEL "MOTOR RUNNING" | MSG 102 | FG WHITE | BG GREEN | BLINK NO
+  STATE 4: EXPR true        | LABEL "MOTOR STOPPED" | MSG 103 | FG LIGHT_GRAY | BG DARK_GRAY | BLINK NO
+END TEMPLATE
+
+TEMPLATE p1_mixer_ind TYPE indicator
+  NAME: Agitator Mixer
+  POS 0,3 SIZE 3,2
+  TAGS: B3:0/3, B3:0/6
+  STATE 1: EXPR B3:0/3 == 1 AND B3:0/6 == 1 | LABEL "MIXER AUTO RUN"   | MSG 104 | FG WHITE | BG TEAL | BLINK NO
+  STATE 2: EXPR B3:0/3 == 1                 | LABEL "MIXER MANUAL RUN" | MSG 104 | FG DARK_TEXT | BG #eab308 | BLINK NO
+  STATE 3: EXPR true                        | LABEL "MIXER STANDBY"    | MSG 105 | FG LIGHT_GRAY | BG DARK_GRAY | BLINK NO
+END TEMPLATE
+
+TEMPLATE p1_speed_ro TYPE readout
+  NAME: Line Speed
+  POS 3,1 SIZE 3,2
+  VALUE: [PLC1]N7:10
+  OPTIONS: units=RPM, decimals=0, min=0, max=1800
+  STATE 1: EXPR N7:10 > 1500 | LABEL "OVERSPEED"  | FG DARK_TEXT | BG YELLOW | BLINK YES
+  STATE 2: EXPR N7:10 > 0    | LABEL "LINE SPEED" | FG LIGHT_CYAN | BG SLATE | BLINK NO
+  STATE 3: EXPR true         | LABEL "LINE IDLE"  | FG #94a3b8 | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p1_batch_ro TYPE readout
+  NAME: Shift Batch Count
+  POS 6,1 SIZE 3,2
+  TAGS: N7:12, N7:13
+  VALUE: N7:12
+  OPTIONS: units=UNITS, decimals=0
+  STATE 1: EXPR N7:12 >= N7:13 | LABEL "TARGET REACHED" | FG WHITE | BG GREEN | BLINK NO
+  STATE 2: EXPR true           | LABEL "BATCH COUNT"    | FG LIGHT_MINT | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p1_load_bar TYPE bargraph
+  NAME: Conveyor Load
+  POS 3,3 SIZE 6,2
+  VALUE: N7:15
+  OPTIONS: units=%, decimals=0, min=0, max=100, orientation=horizontal, high_alarm=80, low_alarm=10
+  STATE 1: EXPR N7:15 >= 80 | LABEL "HIGH LOAD"   | FG WHITE | BG BRIGHT_RED | BLINK YES
+  STATE 2: EXPR N7:15 >= 60 | LABEL "NORMAL LOAD" | FG WHITE | BG CYAN | BLINK NO
+  STATE 3: EXPR true        | LABEL "LIGHT LOAD"  | FG WHITE | BG BRIGHT_GREEN | BLINK NO
+END TEMPLATE
+
+TEMPLATE p1_tank_bar TYPE bargraph
+  NAME: Mix Tank Level
+  POS 9,1 SIZE 3,4
+  VALUE: [PLC1]F8:2
+  OPTIONS: units=%, decimals=1, min=0, max=100, orientation=vertical, high_alarm=85, low_alarm=15
+  STATE 1: EXPR F8:2 >= 85 | LABEL "HIGH LEVEL" | FG WHITE | BG BRIGHT_RED | BLINK YES
+  STATE 2: EXPR F8:2 <= 15 | LABEL "LOW LEVEL"  | FG DARK_TEXT | BG AMBER | BLINK NO
+  STATE 3: EXPR true       | LABEL "TANK LEVEL" | FG WHITE | BG CYAN | BLINK NO
+END TEMPLATE
+
+TEMPLATE p1_btn_start TYPE control_button
+  NAME: Start Motor
+  POS 0,5 SIZE 2,3
+  STATE 1: EXPR B3:0/1 == 1 | LABEL "RUN ACTIVE"  | FG WHITE | BG GREEN | BLINK NO
+  STATE 2: EXPR true        | LABEL "START MOTOR" | FG WHITE | BG DARK_GREEN | BLINK NO
+  ACTION SET [PLC1]B3:0/1 VALUE=1
+END TEMPLATE
+
+TEMPLATE p1_btn_stop TYPE control_button
+  NAME: Stop Motor
+  POS 2,5 SIZE 2,3
+  STATE 1: EXPR B3:0/1 == 0 | LABEL "STOPPED"    | FG LIGHT_RED | BG DARK_RED | BLINK NO
+  STATE 2: EXPR true        | LABEL "STOP MOTOR" | FG WHITE | BG RED | BLINK NO
+  ACTION RESET [PLC1]B3:0/1 VALUE=0
+END TEMPLATE
+
+TEMPLATE p1_btn_jog TYPE control_button
+  NAME: Jog Conveyor
+  POS 4,5 SIZE 2,3
+  STATE 1: EXPR B3:0/2 == 1 | LABEL "JOGGING..." | FG DARK_TEXT | BG YELLOW | BLINK NO
+  STATE 2: EXPR true        | LABEL "JOG (HOLD)" | FG WHITE | BG BLUE | BLINK NO
+  ACTION MOMENTARY [PLC1]B3:0/2 PRESS=1 RELEASE=0
+END TEMPLATE
+
+TEMPLATE p1_btn_mixer TYPE control_button
+  NAME: Toggle Mixer
+  POS 6,5 SIZE 2,3
+  STATE 1: EXPR B3:0/3 == 1 | LABEL "MIXER: ON"  | FG WHITE | BG TEAL | BLINK NO
+  STATE 2: EXPR true        | LABEL "MIXER: OFF" | FG #e2e8f0 | BG GRAY | BLINK NO
+  ACTION TOGGLE B3:0/3
+END TEMPLATE
+
+TEMPLATE p1_btn_page2 TYPE control_button
+  NAME: Tank & Valves
+  POS 8,5 SIZE 2,3
+  STATE 1: EXPR true | LABEL "TANK & VALVES" | FG #f8fafc | BG DARK_GRAY | BLINK NO
+  ACTION GOTO_PAGE page_2
+END TEMPLATE
+
+TEMPLATE p1_btn_page3 TYPE control_button
+  NAME: Safety & Interlocks
+  POS 10,5 SIZE 2,3
+  STATE 1: EXPR true | LABEL "SAFETY & I/O" | FG #f8fafc | BG DARK_GRAY | BLINK NO
+  ACTION GOTO_PAGE page_3
+END TEMPLATE
+
+================================================================================
+PAGE 2: Tank Process & Valves
+================================================================================
+GRID: 12x8
+BG: #0f172a
+PRIMITIVE LINE x1=0, y1=5, x2=12, y2=5, stroke=#334155, stroke_width=2
+
+TEMPLATE p2_alarm_banner TYPE alarm_banner
+  NAME: Active Alarm Banner
+  POS 0,0 SIZE 12,1
+  OPTIONS: show_ack=true, max_visible=2
+END TEMPLATE
+
+TEMPLATE p2_tank_bar TYPE bargraph
+  NAME: Mix Tank Level
+  POS 0,1 SIZE 3,4
+  VALUE: F8:2
+  OPTIONS: units=%, decimals=1, min=0, max=100, orientation=vertical, high_alarm=85, low_alarm=15
+  STATE 1: EXPR F8:2 >= 85 | LABEL "HIGH LEVEL" | FG WHITE | BG BRIGHT_RED | BLINK YES
+  STATE 2: EXPR true       | LABEL "TANK LEVEL" | FG WHITE | BG CYAN | BLINK NO
+END TEMPLATE
+
+TEMPLATE p2_temp_bar TYPE bargraph
+  NAME: Tank Temperature
+  POS 3,1 SIZE 3,4
+  VALUE: F8:3
+  OPTIONS: units=°C, decimals=1, min=0, max=120, orientation=vertical, high_alarm=95, low_alarm=20
+  STATE 1: EXPR F8:3 >= 95 | LABEL "OVER TEMP" | FG WHITE | BG BRIGHT_RED | BLINK YES
+  STATE 2: EXPR true       | LABEL "TANK TEMP" | FG WHITE | BG ORANGE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p2_press_ro TYPE readout
+  NAME: Discharge Pressure
+  POS 6,1 SIZE 3,2
+  VALUE: F8:4
+  OPTIONS: units=PSI, decimals=1
+  STATE 1: EXPR true | LABEL "PRESSURE" | FG LIGHT_CYAN | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p2_flow_ro TYPE readout
+  NAME: Inlet Flow Rate
+  POS 9,1 SIZE 3,2
+  VALUE: F8:5
+  OPTIONS: units=GPM, decimals=1
+  STATE 1: EXPR true | LABEL "FLOW RATE" | FG MINT | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p2_inlet_ind TYPE indicator
+  NAME: Inlet Valve Status
+  POS 6,3 SIZE 3,2
+  STATE 1: EXPR B3:0/4 == 1 | LABEL "INLET OPEN"   | MSG 106 | FG WHITE | BG GREEN | BLINK NO
+  STATE 2: EXPR true        | LABEL "INLET CLOSED" | MSG 107 | FG LIGHT_GRAY | BG DARK_GRAY | BLINK NO
+END TEMPLATE
+
+TEMPLATE p2_disch_ind TYPE indicator
+  NAME: Discharge Valve Status
+  POS 9,3 SIZE 3,2
+  STATE 1: EXPR B3:0/5 == 1 | LABEL "DISCHARGE OPEN"   | MSG 106 | FG WHITE | BG CYAN | BLINK NO
+  STATE 2: EXPR true        | LABEL "DISCHARGE CLOSED" | MSG 107 | FG LIGHT_GRAY | BG DARK_GRAY | BLINK NO
+END TEMPLATE
+
+TEMPLATE p2_btn_inlet TYPE control_button
+  NAME: Toggle Inlet Valve
+  POS 0,5 SIZE 3,3
+  STATE 1: EXPR B3:0/4 == 1 | LABEL "CLOSE INLET" | FG WHITE | BG GREEN | BLINK NO
+  STATE 2: EXPR true        | LABEL "OPEN INLET"  | FG #f8fafc | BG GRAY | BLINK NO
+  ACTION TOGGLE B3:0/4
+END TEMPLATE
+
+TEMPLATE p2_btn_disch TYPE control_button
+  NAME: Toggle Discharge Valve
+  POS 3,5 SIZE 3,3
+  STATE 1: EXPR B3:0/5 == 1 | LABEL "CLOSE DISCHARGE" | FG WHITE | BG CYAN | BLINK NO
+  STATE 2: EXPR true        | LABEL "OPEN DISCHARGE"  | FG #f8fafc | BG GRAY | BLINK NO
+  ACTION TOGGLE B3:0/5
+END TEMPLATE
+
+TEMPLATE p2_btn_sp_low TYPE control_button
+  NAME: Setpoint 900 RPM
+  POS 6,5 SIZE 2,3
+  STATE 1: EXPR N7:11 == 900 | LABEL "SP: 900 (ACT)" | FG DARK_TEXT | BG LIGHT_CYAN | BLINK NO
+  STATE 2: EXPR true         | LABEL "SET 900 RPM"   | FG #f8fafc | BG DARK_BLUE | BLINK NO
+  ACTION SET N7:11 VALUE=900
+END TEMPLATE
+
+TEMPLATE p2_btn_sp_hi TYPE control_button
+  NAME: Setpoint 1200 RPM
+  POS 8,5 SIZE 2,3
+  STATE 1: EXPR N7:11 == 1200 | LABEL "SP: 1200 (ACT)" | FG DARK_TEXT | BG LIGHT_CYAN | BLINK NO
+  STATE 2: EXPR true          | LABEL "SET 1200 RPM"   | FG #f8fafc | BG DARK_BLUE | BLINK NO
+  ACTION SET N7:11 VALUE=1200
+END TEMPLATE
+
+TEMPLATE p2_btn_main TYPE control_button
+  NAME: Back to Main
+  POS 10,5 SIZE 2,3
+  STATE 1: EXPR true | LABEL "MAIN OVERVIEW" | FG #f8fafc | BG DARK_GRAY | BLINK NO
+  ACTION GOTO_PAGE page_1
+END TEMPLATE
+
+================================================================================
+PAGE 3: Safety Interlocks & Diagnostics
+================================================================================
+GRID: 12x8
+BG: #0f172a
+PRIMITIVE LINE x1=0, y1=5, x2=12, y2=5, stroke=#334155, stroke_width=2
+
+TEMPLATE p3_alarm_banner TYPE alarm_banner
+  NAME: Active Alarm Banner
+  POS 0,0 SIZE 12,1
+  OPTIONS: show_ack=true, max_visible=2
+END TEMPLATE
+
+TEMPLATE p3_estop_ind TYPE indicator
+  NAME: Emergency Stop Loop
+  POS 0,1 SIZE 4,2
+  STATE 1: EXPR B3:0/7 == 1 | LABEL "E-STOP TRIPPED" | MSG 201 | FG WHITE | BG RED | BLINK YES
+  STATE 2: EXPR true        | LABEL "E-STOP LOOP OK" | FG WHITE | BG GREEN | BLINK NO
+END TEMPLATE
+
+TEMPLATE p3_guard_ind TYPE indicator
+  NAME: Guard Door Switch
+  POS 4,1 SIZE 4,2
+  STATE 1: EXPR B3:0/8 == 1 | LABEL "GUARD DOOR OPEN" | MSG 202 | FG WHITE | BG RED | BLINK YES
+  STATE 2: EXPR true        | LABEL "GUARD LOCKED"    | FG WHITE | BG GREEN | BLINK NO
+END TEMPLATE
+
+TEMPLATE p3_overload_ind TYPE indicator
+  NAME: Motor Thermal Overload
+  POS 8,1 SIZE 4,2
+  STATE 1: EXPR B3:0/9 == 1 | LABEL "OVERLOAD TRIPPED" | MSG 203 | FG DARK_TEXT | BG AMBER | BLINK YES
+  STATE 2: EXPR true        | LABEL "THERMAL OK"       | FG WHITE | BG GREEN | BLINK NO
+END TEMPLATE
+
+TEMPLATE p3_amps_ro TYPE readout
+  NAME: Motor Current
+  POS 0,3 SIZE 4,2
+  VALUE: N7:14
+  OPTIONS: units=AMPS, decimals=0
+  STATE 1: EXPR N7:14 > 25 | LABEL "HIGH CURRENT" | FG DARK_TEXT | BG YELLOW | BLINK YES
+  STATE 2: EXPR true       | LABEL "MOTOR AMPS"   | FG LIGHT_CYAN | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p3_mixrpm_ro TYPE readout
+  NAME: Mixer Speed
+  POS 4,3 SIZE 4,2
+  VALUE: N7:16
+  OPTIONS: units=RPM, decimals=0
+  STATE 1: EXPR true | LABEL "MIXER RPM" | FG MINT | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p3_air_ro TYPE readout
+  NAME: Supply Air Pressure
+  POS 8,3 SIZE 4,2
+  VALUE: F8:1
+  OPTIONS: units=PSI, decimals=1
+  STATE 1: EXPR F8:1 < 50 | LABEL "LOW AIR"    | FG WHITE | BG BRIGHT_RED | BLINK YES
+  STATE 2: EXPR true      | LABEL "AIR SUPPLY" | FG LIGHT_AMBER | BG SLATE | BLINK NO
+END TEMPLATE
+
+TEMPLATE p3_btn_reset TYPE control_button
+  NAME: Fault Reset (Hold)
+  POS 0,5 SIZE 3,3
+  STATE 1: EXPR B3:0/10 == 1 | LABEL "RESETTING..."       | FG DARK_TEXT | BG YELLOW | BLINK NO
+  STATE 2: EXPR true         | LABEL "FAULT RESET (HOLD)" | FG WHITE | BG BLUE | BLINK NO
+  ACTION MOMENTARY B3:0/10 PRESS=1 RELEASE=0
+END TEMPLATE
+
+TEMPLATE p3_btn_mode TYPE control_button
+  NAME: Auto / Manual Mode
+  POS 3,5 SIZE 3,3
+  STATE 1: EXPR B3:0/6 == 1 | LABEL "MODE: AUTO"   | MSG 108 | FG WHITE | BG TEAL | BLINK NO
+  STATE 2: EXPR true        | LABEL "MODE: MANUAL" | MSG 109 | FG DARK_TEXT | BG #eab308 | BLINK NO
+  ACTION TOGGLE B3:0/6
+END TEMPLATE
+
+TEMPLATE p3_btn_horn TYPE control_button
+  NAME: Horn Silence
+  POS 6,5 SIZE 3,3
+  STATE 1: EXPR B3:0/11 == 1 | LABEL "HORN SILENCED" | FG DARK_TEXT | BG LIGHT_GRAY | BLINK NO
+  STATE 2: EXPR true         | LABEL "SILENCE HORN"  | FG WHITE | BG DARK_ORANGE | BLINK NO
+  ACTION TOGGLE B3:0/11
+END TEMPLATE
+
+TEMPLATE p3_btn_main TYPE control_button
+  NAME: Back to Main
+  POS 9,5 SIZE 3,3
+  STATE 1: EXPR true | LABEL "MAIN OVERVIEW" | FG #f8fafc | BG DARK_GRAY | BLINK NO
+  ACTION GOTO_PAGE page_1
+END TEMPLATE
+
+================================================================================
+PAGE 4: Breaker Application Adjustment
+================================================================================
+GRID: 14x10
+BG: #081b4d
+# Top LE Guiding & Breaker Body Vector Schematic (matching PanelMate Power Series screen)
+PRIMITIVE TEXT x=2.6, y=1.35, text="LE Guiding", color=#d8e5f7, font_size=14, bold=false
+PRIMITIVE RECT x=2.4, y=1.52, w=3.2, h=0.14, fill=#22c55e, stroke=#22c55e, stroke_width=1
+PRIMITIVE LINE x1=2.4, y1=1.66, x2=13.7, y2=1.66, stroke=#eef5ff, stroke_width=1.5
+PRIMITIVE LINE x1=2.4, y1=1.66, x2=5.6, y2=2.55, stroke=#eef5ff, stroke_width=1.5
+PRIMITIVE LINE x1=5.6, y1=2.55, x2=13.7, y2=2.55, stroke=#eef5ff, stroke_width=1.5
+PRIMITIVE LINE x1=1.8, y1=2.12, x2=13.7, y2=2.12, stroke=#eef5ff, stroke_width=1.5, stroke_dasharray=24 14
+PRIMITIVE LINE x1=5.6, y1=1.22, x2=5.6, y2=2.78, stroke=#eef5ff, stroke_width=1.5
+PRIMITIVE TEXT x=8.2, y=2.02, text="Breaker Body", color=#d8e5f7, font_size=14, bold=false
+
+# Royal-blue Section Header Banner & Outer Parameter Frame
+PRIMITIVE RECT x=0.25, y=3.08, w=8.65, h=0.72, fill=#145ad8, stroke=#eef5ff, stroke_width=2
+PRIMITIVE TEXT x=0.55, y=3.58, text="BREAKER APPLICATION ADJUSTMENT", color=#dce9ff, font_size=21, bold=false
+PRIMITIVE RECT x=0.0, y=3.95, w=9.25, h=6.0, fill=none, stroke=#eef5ff, stroke_width=2
+
+TEMPLATE p4_alarm_banner TYPE alarm_banner
+  NAME: Active Alarm Banner
+  POS 0,0 SIZE 14,1
+  OPTIONS: show_ack=true, max_visible=2
+END TEMPLATE
+
+TEMPLATE p4_len_tip TYPE readout
+  NAME: Length Tip Correction
+  POS 0,4 SIZE 3,3
+  VALUE: [PLC1]F8:10
+  OPTIONS: style=panelmate_stacked, header_text="LENGHT TIP\nCORRECTION", primary_label=LOWER, secondary_label=UPPER, secondary_value_expression=[PLC1]F8:11, decimals=1
+  STATE 1: EXPR true | LABEL "LENGHT TIP CORRECTION" | FG #071426 | BG #0ed1b2 | BLINK NO
+END TEMPLATE
+
+TEMPLATE p4_tip_le TYPE readout
+  NAME: Tip Correc Leading Edge
+  POS 3,4 SIZE 3,3
+  VALUE: [PLC1]F8:12
+  OPTIONS: style=panelmate_dual, header_text="TIP CORREC\nLEADING EDGE", primary_label=LOWER, secondary_label=UPPER, secondary_value_expression=[PLC1]F8:13, decimals=1
+  STATE 1: EXPR true | LABEL "TIP CORREC LEADING EDGE" | FG #071426 | BG #0ed1b2 | BLINK NO
+END TEMPLATE
+
+TEMPLATE p4_tip_te TYPE readout
+  NAME: Tip Correc Trailing Edge
+  POS 6,4 SIZE 3,3
+  VALUE: [PLC1]F8:14
+  OPTIONS: style=panelmate_dual, header_text="TIP CORREC\nTRAILING EDG", primary_label=LOWER, secondary_label=UPPER, secondary_value_expression=[PLC1]F8:15, decimals=1
+  STATE 1: EXPR true | LABEL "TIP CORREC TRAILING EDG" | FG #071426 | BG #0ed1b2 | BLINK NO
+END TEMPLATE
+
+TEMPLATE p4_off_le TYPE readout
+  NAME: Offset Leading Edge
+  POS 0,7 SIZE 3,3
+  VALUE: [PLC1]F8:16
+  OPTIONS: style=panelmate_dual, header_text="OFFSET\nLEADING EDGE", primary_label=LOWER, secondary_label=UPPER, secondary_value_expression=[PLC1]F8:17, decimals=1, selected=true
+  STATE 1: EXPR true | LABEL "OFFSET LEADING EDGE" | FG #071426 | BG #0ed1b2 | BLINK NO
+END TEMPLATE
+
+TEMPLATE p4_off_te TYPE readout
+  NAME: Offset Trailing Edge
+  POS 3,7 SIZE 3,3
+  VALUE: [PLC1]F8:18
+  OPTIONS: style=panelmate_dual, header_text="OFFSET\nTRAILING EDG", primary_label=LOWER, secondary_label=UPPER, secondary_value_expression=[PLC1]F8:19, decimals=1
+  STATE 1: EXPR true | LABEL "OFFSET TRAILING EDG" | FG #071426 | BG #0ed1b2 | BLINK NO
+END TEMPLATE
+
+TEMPLATE p4_btn_reset_bumps TYPE control_button
+  NAME: Reset Bumps
+  POS 6,8 SIZE 3,2
+  OPTIONS: classic_clean=true
+  STATE 1: EXPR B3:1/0 == 1 | LABEL "RESETTING\nBUMPS..." | FG #071426 | BG #facc15 | BLINK NO
+  STATE 2: EXPR true        | LABEL "RESET\nBUMPS"       | FG #eef5ff | BG #145ad8 | BLINK NO
+  ACTION MOMENTARY [PLC1]B3:1/0 PRESS=1 RELEASE=0
+END TEMPLATE
+
+TEMPLATE p4_btn_upper_brk TYPE control_button
+  NAME: Upper Breaker
+  POS 10,8 SIZE 2,2
+  OPTIONS: classic_clean=true
+  STATE 1: EXPR B3:1/1 == 1 | LABEL "UPPER\nBREAKER" | FG #ffffff | BG #145ad8 | BLINK NO
+  STATE 2: EXPR true        | LABEL "UPPER\nBREAKER" | FG #0a1f44 | BG #4f79ab | BLINK NO
+  ACTION SET [PLC1]B3:1/1 VALUE=1
+END TEMPLATE
+
+TEMPLATE p4_btn_lower_brk TYPE control_button
+  NAME: Lower Breaker
+  POS 12,8 SIZE 2,2
+  OPTIONS: classic_clean=true
+  STATE 1: EXPR B3:1/2 == 1 | LABEL "LOWER\nBREAKER" | FG #ffffff | BG #145ad8 | BLINK NO
+  STATE 2: EXPR true        | LABEL "LOWER\nBREAKER" | FG #0a1f44 | BG #4f79ab | BLINK NO
+  ACTION SET [PLC1]B3:1/2 VALUE=1
+END TEMPLATE
+

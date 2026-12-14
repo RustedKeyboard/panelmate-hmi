@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="classic" data-font-scale="100">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Open-source PanelMate Power Pro shop-floor HMI runtime with Classic and Accessible modes." />
+  <title>PanelMate Open HMI</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231e3a8a'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='%23fff' font-family='monospace' font-size='14' font-weight='bold'%3EPM%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/hmi.css" />
+</head>
+<body>
+  <a class="skip-link" href="#hmi-stage">Skip to HMI controls</a>
+
+  <div class="hmi-shell" id="hmi-shell">
+    <!-- Top Industrial Status Bar -->
+    <header class="hmi-topbar" role="banner">
+      <div class="topbar-brand">
+        <span class="brand-badge" aria-hidden="true">PM</span>
+        <div class="brand-titles">
+          <h1 class="project-title" id="project-title">PanelMate Open HMI</h1>
+          <div class="page-subtitle" id="page-subtitle" aria-live="polite">Loading project...</div>
+        </div>
+      </div>
+
+      <div class="topbar-telemetry" role="status" aria-live="polite">
+        <div class="status-chip" id="comms-chip" data-state="connecting">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="comms-chip-text">CONNECTING</span>
+        </div>
+        <div class="meta-pill" id="driver-pill" title="Active PLC Driver">DRIVER: --</div>
+        <div class="meta-pill" id="tags-pill" title="Deduplicated Demand-Polled Tags">TAGS: 0</div>
+        <div class="meta-pill clock-pill" id="clock-pill" aria-label="Current system time">--:--:--</div>
+      </div>
+
+      <div class="topbar-controls" role="toolbar" aria-label="Display and diagnostics controls">
+        <button
+          type="button"
+          class="toolbar-btn"
+          id="btn-mode-toggle"
+          aria-pressed="false"
+          title="Toggle Classic / Accessible High-Contrast Mode (Alt+A)"
+        >
+          <span class="btn-icon" aria-hidden="true">&#9680;</span>
+          <span id="mode-toggle-label">Accessible Mode</span>
+        </button>
+
+        <div class="font-scale-group" role="group" aria-label="Font size controls">
+          <button type="button" class="toolbar-btn icon-only" id="btn-font-down" aria-label="Decrease font size" title="Decrease font size">A&minus;</button>
+          <span class="font-scale-value" id="font-scale-readout" aria-live="polite">100%</span>
+          <button type="button" class="toolbar-btn icon-only" id="btn-font-up" aria-label="Increase font size" title="Increase font size">A+</button>
+        </div>
+
+        <button
+          type="button"
+          class="toolbar-btn"
+          id="btn-logs-drawer"
+          aria-expanded="false"
+          aria-controls="diagnostics-drawer"
+          title="Open Diagnostics, Alarms & Audit Logs (Alt+L)"
+        >
+          <span class="btn-icon" aria-hidden="true">&#9776;</span>
+          <span>Logs &amp; Diag</span>
+          <span class="alarm-count-badge hidden" id="header-alarm-count">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main PanelMate Grid Canvas -->
+    <main class="hmi-stage-wrap" id="hmi-stage" tabindex="-1">
+      <div class="hmi-canvas" id="hmi-canvas" role="region" aria-label="HMI Operator Screen">
+        <!-- Static Background Primitives Layer (SVG) -->
+        <svg class="hmi-primitives-layer" id="hmi-primitives-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
+        <!-- Dynamic PanelMate Templates Layer (CSS Grid) -->
+        <div class="hmi-grid-layer" id="hmi-grid"></div>
+      </div>
+    </main>
+
+    <!-- Bottom PanelMate Softkey Page Bar -->
+    <nav class="hmi-pagebar" id="hmi-pagebar" aria-label="HMI Screen Pages">
+      <div class="page-tabs" id="page-tabs" role="tablist"></div>
+      <div class="keyboard-hints" aria-hidden="true">
+        <span><kbd>Alt+1..4</kbd> Pages</span>
+        <span><kbd>Alt+A</kbd> Accessible</span>
+        <span><kbd>Alt+L</kbd> Logs</span>
+        <span><kbd>Space</kbd> Hold Momentary</span>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Slide-Over Diagnostics, Logs & Mock Simulator Drawer -->
+  <aside
+    class="diag-drawer hidden"
+    id="diagnostics-drawer"
+    role="dialog"
+    aria-modal="false"
+    aria-labelledby="diag-drawer-title"
+  >
+    <div class="diag-header">
+      <h2 id="diag-drawer-title">Diagnostics &amp; Local Audit Logs</h2>
+      <button type="button" class="toolbar-btn icon-only" id="btn-close-drawer" aria-label="Close diagnostics drawer">&times;</button>
+    </div>
+
+    <div class="diag-tabs" role="tablist" aria-label="Diagnostics sections">
+      <button type="button" class="diag-tab active" data-tab="alarms" role="tab" aria-selected="true">Alarms</button>
+      <button type="button" class="diag-tab" data-tab="actions" role="tab" aria-selected="false">Operator Log</button>
+      <button type="button" class="diag-tab" data-tab="comms" role="tab" aria-selected="false">Comms Faults</button>
+      <button type="button" class="diag-tab hidden" id="tab-sim-btn" data-tab="simulator" role="tab" aria-selected="false">Mock PLC</button>
+    </div>
+
+    <div class="diag-body">
+      <section class="diag-panel" id="diag-panel-alarms" role="tabpanel">
+        <div class="panel-actions">
+          <button type="button" class="action-sm-btn" id="btn-ack-all-drawer">Acknowledge All Active</button>
+          <button type="button" class="action-sm-btn secondary" id="btn-refresh-logs">Refresh</button>
+        </div>
+        <div id="diag-alarms-list" class="log-table-wrap"></div>
+      </section>
+
+      <section class="diag-panel hidden" id="diag-panel-actions" role="tabpanel">
+        <div id="diag-actions-list" class="log-table-wrap"></div>
+      </section>
+
+      <section class="diag-panel hidden" id="diag-panel-comms" role="tabpanel">
+        <div id="diag-comms-list" class="log-table-wrap"></div>
+      </section>
+
+      <section class="diag-panel hidden" id="diag-panel-simulator" role="tabpanel">
+        <p class="sim-note">
+          Mock PLC test injectors (available only when <code>driver.type == "mock"</code>).
+          Use these to verify alarms, live bargraphs, and the full-screen disconnect overlay.
+        </p>
+        <div class="sim-grid">
+          <button type="button" class="sim-btn danger" id="sim-estop-on">Trip E-Stop (B3:0/7 = 1)</button>
+          <button type="button" class="sim-btn success" id="sim-estop-off">Clear E-Stop (B3:0/7 = 0)</button>
+          <button type="button" class="sim-btn warn" id="sim-high-tank">Set High Tank Level (F8:2 = 92%)</button>
+          <button type="button" class="sim-btn neutral" id="sim-norm-tank">Normal Tank Level (F8:2 = 54%)</button>
+          <button type="button" class="sim-btn warn" id="sim-overload-on">Trip Overload (B3:0/9 = 1)</button>
+          <button type="button" class="sim-btn warn" id="sim-overspeed">Trigger Overspeed (N7:11 = 1650)</button>
+          <button type="button" class="sim-btn danger full-span" id="sim-plc-drop">Simulate PLC Link Loss (Disconnect Overlay)</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Unmistakable Full-Screen PLC / Server Disconnected Overlay -->
+  <div
+    class="disconnect-overlay hidden"
+    id="disconnect-overlay"
+    role="alertdialog"
+    aria-modal="true"
+    aria-live="assertive"
+    aria-labelledby="disconnect-title"
+    aria-describedby="disconnect-detail"
+  >
+    <div class="disconnect-card">
+      <div class="hazard-stripe" aria-hidden="true"></div>
+      <div class="disconnect-content">
+        <div class="disconnect-icon" aria-hidden="true">&#9888;</div>
+        <h2 id="disconnect-title">PLC / SERVER DISCONNECTED</h2>
+        <p class="disconnect-detail" id="disconnect-detail">
+          Communication with the HMI server or PLC has been interrupted. All operator write controls are locked out.
+        </p>
+        <div class="disconnect-meta">
+          <span id="disconnect-reason">Cause: Waiting for connection...</span>
+          <span id="disconnect-time">Detected: --</span>
+          <span id="disconnect-retry">Reconnecting automatically...</span>
+        </div>
+        <div class="disconnect-actions">
+          <button type="button" class="reconnect-btn hidden" id="btn-mock-restore">
+            Restore Simulated PLC Link
+          </button>
+        </div>
+      </div>
+      <div class="hazard-stripe" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <!-- PanelMate Numeric Parameter Entry Modal (for editable ▶ readouts) -->
+  <div
+    class="keypad-overlay hidden"
+    id="keypad-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="keypad-title"
+  >
+    <div class="keypad-card">
+      <div class="keypad-header">
+        <h2 id="keypad-title">PARAMETER ADJUSTMENT</h2>
+        <span class="keypad-tag" id="keypad-tag">F8:16</span>
+      </div>
+      <div class="keypad-body">
+        <div class="keypad-sublabel" id="keypad-sublabel">UPPER</div>
+        <input
+          type="number"
+          step="any"
+          class="keypad-input"
+          id="keypad-input"
+          aria-label="New parameter value"
+        />
+        <div class="keypad-bumps" role="group" aria-label="Quick bump adjustments">
+          <button type="button" class="pm-bevel-btn" data-bump="-1.0">&minus;1.0</button>
+          <button type="button" class="pm-bevel-btn" data-bump="-0.1">&minus;0.1</button>
+          <button type="button" class="pm-bevel-btn" data-bump="0.1">+0.1</button>
+          <button type="button" class="pm-bevel-btn" data-bump="1.0">+1.0</button>
+        </div>
+      </div>
+      <div class="keypad-actions">
+        <button type="button" class="pm-bevel-btn primary" id="keypad-submit">ENTER</button>
+        <button type="button" class="pm-bevel-btn secondary" id="keypad-cancel">CANCEL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live toast notification for screen readers & watchdog events -->
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

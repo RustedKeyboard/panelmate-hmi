@@ -1,0 +1,2063 @@
+{
+  "schema_version": "1.0",
+  "metadata": {
+    "name": "Line 4 Mixing & Conveyor Control",
+    "source": "PanelMate Power Pro 1700",
+    "converted_at": "2026-12-14T20:49:18+00:00",
+    "default_page_id": "page_1"
+  },
+  "messages": {
+    "101": "SYSTEM READY",
+    "102": "MOTOR RUNNING",
+    "103": "MOTOR STOPPED",
+    "104": "MIXER RUNNING",
+    "105": "MIXER STANDBY",
+    "106": "VALVE OPEN",
+    "107": "VALVE CLOSED",
+    "108": "AUTO MODE",
+    "109": "MANUAL MODE",
+    "201": "EMERGENCY STOP ACTIVE",
+    "202": "SAFETY GUARD DOOR OPEN",
+    "203": "MAIN MOTOR OVERLOAD TRIP",
+    "204": "MIX TANK HIGH LEVEL (>= 85%)",
+    "205": "TANK HIGH TEMPERATURE (>= 95 C)",
+    "206": "CONVEYOR OVERSPEED (> 1500 RPM)"
+  },
+  "alarms": [
+    {
+      "id": "ALM_001",
+      "code": 201,
+      "priority": "critical",
+      "expression": "B3:0/7 == 1",
+      "message_id": "201",
+      "text": "EMERGENCY STOP ACTIVE",
+      "tags": [
+        "B3:0/7"
+      ]
+    },
+    {
+      "id": "ALM_002",
+      "code": 202,
+      "priority": "critical",
+      "expression": "B3:0/8 == 1",
+      "message_id": "202",
+      "text": "SAFETY GUARD DOOR OPEN",
+      "tags": [
+        "B3:0/8"
+      ]
+    },
+    {
+      "id": "ALM_003",
+      "code": 203,
+      "priority": "high",
+      "expression": "B3:0/9 == 1",
+      "message_id": "203",
+      "text": "MAIN MOTOR OVERLOAD TRIP",
+      "tags": [
+        "B3:0/9"
+      ]
+    },
+    {
+      "id": "ALM_004",
+      "code": 204,
+      "priority": "high",
+      "expression": "F8:2 >= 85.0",
+      "message_id": "204",
+      "text": "MIX TANK HIGH LEVEL (>= 85%)",
+      "tags": [
+        "F8:2"
+      ]
+    },
+    {
+      "id": "ALM_005",
+      "code": 205,
+      "priority": "medium",
+      "expression": "F8:3 >= 95.0",
+      "message_id": "205",
+      "text": "TANK HIGH TEMPERATURE (>= 95 C)",
+      "tags": [
+        "F8:3"
+      ]
+    },
+    {
+      "id": "ALM_006",
+      "code": 206,
+      "priority": "medium",
+      "expression": "N7:10 > 1500",
+      "message_id": "206",
+      "text": "CONVEYOR OVERSPEED (> 1500 RPM)",
+      "tags": [
+        "N7:10"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "id": "page_1",
+      "number": 1,
+      "title": "Main Conveyor & Mixer",
+      "grid_cols": 12,
+      "grid_rows": 8,
+      "background_color": "#0f172a",
+      "primitives": [
+        {
+          "type": "rect",
+          "x": 0.0,
+          "y": 1.0,
+          "w": 9.0,
+          "h": 4.0,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "#131c2e",
+          "stroke": "#293548",
+          "stroke_width": 1.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "rect",
+          "x": 9.0,
+          "y": 1.0,
+          "w": 3.0,
+          "h": 4.0,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "#131c2e",
+          "stroke": "#293548",
+          "stroke_width": 1.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 0.0,
+          "y1": 5.0,
+          "x2": 12.0,
+          "y2": 5.0,
+          "fill": "none",
+          "stroke": "#334155",
+          "stroke_width": 2.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        }
+      ],
+      "templates": [
+        {
+          "id": "p1_alarm_banner",
+          "type": "alarm_banner",
+          "name": "Active Alarm Banner",
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 1,
+          "tags": [],
+          "value_expression": null,
+          "states": [],
+          "action": null,
+          "options": {
+            "show_ack": true,
+            "max_visible": 2
+          }
+        },
+        {
+          "id": "p1_motor_ind",
+          "type": "indicator",
+          "name": "Main Drive Motor",
+          "x": 0,
+          "y": 1,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "B3:0/1",
+            "B3:0/7",
+            "B3:0/9"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/7 == 1",
+              "label": "E-STOP ACTIVE",
+              "message_id": "201",
+              "fg": "#ffffff",
+              "bg": "#b91c1c",
+              "blink": true
+            },
+            {
+              "expression": "B3:0/9 == 1",
+              "label": "OVERLOAD TRIP",
+              "message_id": "203",
+              "fg": "#111827",
+              "bg": "#f59e0b",
+              "blink": true
+            },
+            {
+              "expression": "B3:0/1 == 1",
+              "label": "MOTOR RUNNING",
+              "message_id": "102",
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "MOTOR STOPPED",
+              "message_id": "103",
+              "fg": "#cbd5e1",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p1_mixer_ind",
+          "type": "indicator",
+          "name": "Agitator Mixer",
+          "x": 0,
+          "y": 3,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "B3:0/3",
+            "B3:0/6"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/3 == 1 AND B3:0/6 == 1",
+              "label": "MIXER AUTO RUN",
+              "message_id": "104",
+              "fg": "#ffffff",
+              "bg": "#0f766e",
+              "blink": false
+            },
+            {
+              "expression": "B3:0/3 == 1",
+              "label": "MIXER MANUAL RUN",
+              "message_id": "104",
+              "fg": "#111827",
+              "bg": "#eab308",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "MIXER STANDBY",
+              "message_id": "105",
+              "fg": "#cbd5e1",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p1_speed_ro",
+          "type": "readout",
+          "name": "Line Speed",
+          "x": 3,
+          "y": 1,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "N7:10"
+          ],
+          "value_expression": "N7:10",
+          "states": [
+            {
+              "expression": "N7:10 > 1500",
+              "label": "OVERSPEED",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#facc15",
+              "blink": true
+            },
+            {
+              "expression": "N7:10 > 0",
+              "label": "LINE SPEED",
+              "message_id": null,
+              "fg": "#38bdf8",
+              "bg": "#1e293b",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "LINE IDLE",
+              "message_id": null,
+              "fg": "#94a3b8",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "RPM",
+            "decimals": 0,
+            "min": 0,
+            "max": 1800
+          }
+        },
+        {
+          "id": "p1_batch_ro",
+          "type": "readout",
+          "name": "Shift Batch Count",
+          "x": 6,
+          "y": 1,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "N7:12",
+            "N7:13"
+          ],
+          "value_expression": "N7:12",
+          "states": [
+            {
+              "expression": "N7:12 >= N7:13",
+              "label": "TARGET REACHED",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "BATCH COUNT",
+              "message_id": null,
+              "fg": "#a7f3d0",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "UNITS",
+            "decimals": 0
+          }
+        },
+        {
+          "id": "p1_load_bar",
+          "type": "bargraph",
+          "name": "Conveyor Load",
+          "x": 3,
+          "y": 3,
+          "w": 6,
+          "h": 2,
+          "tags": [
+            "N7:15"
+          ],
+          "value_expression": "N7:15",
+          "states": [
+            {
+              "expression": "N7:15 >= 80",
+              "label": "HIGH LOAD",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#dc2626",
+              "blink": true
+            },
+            {
+              "expression": "N7:15 >= 60",
+              "label": "NORMAL LOAD",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#0284c7",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "LIGHT LOAD",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#16a34a",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "%",
+            "decimals": 0,
+            "min": 0,
+            "max": 100,
+            "orientation": "horizontal",
+            "high_alarm": 80,
+            "low_alarm": 10
+          }
+        },
+        {
+          "id": "p1_tank_bar",
+          "type": "bargraph",
+          "name": "Mix Tank Level",
+          "x": 9,
+          "y": 1,
+          "w": 3,
+          "h": 4,
+          "tags": [
+            "F8:2"
+          ],
+          "value_expression": "F8:2",
+          "states": [
+            {
+              "expression": "F8:2 >= 85",
+              "label": "HIGH LEVEL",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#dc2626",
+              "blink": true
+            },
+            {
+              "expression": "F8:2 <= 15",
+              "label": "LOW LEVEL",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#f59e0b",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "TANK LEVEL",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#0284c7",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "%",
+            "decimals": 1,
+            "min": 0,
+            "max": 100,
+            "orientation": "vertical",
+            "high_alarm": 85,
+            "low_alarm": 15
+          }
+        },
+        {
+          "id": "p1_btn_start",
+          "type": "control_button",
+          "name": "Start Motor",
+          "x": 0,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [
+            "B3:0/1"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/1 == 1",
+              "label": "RUN ACTIVE",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "START MOTOR",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#166534",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "SET",
+            "address": "B3:0/1",
+            "value": 1,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p1_btn_stop",
+          "type": "control_button",
+          "name": "Stop Motor",
+          "x": 2,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [
+            "B3:0/1"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/1 == 0",
+              "label": "STOPPED",
+              "message_id": null,
+              "fg": "#fecaca",
+              "bg": "#7f1d1d",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "STOP MOTOR",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#b91c1c",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "RESET",
+            "address": "B3:0/1",
+            "value": 0,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p1_btn_jog",
+          "type": "control_button",
+          "name": "Jog Conveyor",
+          "x": 4,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [
+            "B3:0/2"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/2 == 1",
+              "label": "JOGGING...",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#facc15",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "JOG (HOLD)",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#1d4ed8",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "MOMENTARY",
+            "address": "B3:0/2",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p1_btn_mixer",
+          "type": "control_button",
+          "name": "Toggle Mixer",
+          "x": 6,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [
+            "B3:0/3"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/3 == 1",
+              "label": "MIXER: ON",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#0f766e",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "MIXER: OFF",
+              "message_id": null,
+              "fg": "#e2e8f0",
+              "bg": "#475569",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "TOGGLE",
+            "address": "B3:0/3",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p1_btn_page2",
+          "type": "control_button",
+          "name": "Tank & Valves",
+          "x": 8,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "true",
+              "label": "TANK & VALVES",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "GOTO_PAGE",
+            "address": null,
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": "page_2",
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p1_btn_page3",
+          "type": "control_button",
+          "name": "Safety & Interlocks",
+          "x": 10,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "true",
+              "label": "SAFETY & I/O",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "GOTO_PAGE",
+            "address": null,
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": "page_3",
+            "confirm": false
+          },
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "page_2",
+      "number": 2,
+      "title": "Tank Process & Valves",
+      "grid_cols": 12,
+      "grid_rows": 8,
+      "background_color": "#0f172a",
+      "primitives": [
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 0.0,
+          "y1": 5.0,
+          "x2": 12.0,
+          "y2": 5.0,
+          "fill": "none",
+          "stroke": "#334155",
+          "stroke_width": 2.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        }
+      ],
+      "templates": [
+        {
+          "id": "p2_alarm_banner",
+          "type": "alarm_banner",
+          "name": "Active Alarm Banner",
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 1,
+          "tags": [],
+          "value_expression": null,
+          "states": [],
+          "action": null,
+          "options": {
+            "show_ack": true,
+            "max_visible": 2
+          }
+        },
+        {
+          "id": "p2_tank_bar",
+          "type": "bargraph",
+          "name": "Mix Tank Level",
+          "x": 0,
+          "y": 1,
+          "w": 3,
+          "h": 4,
+          "tags": [
+            "F8:2"
+          ],
+          "value_expression": "F8:2",
+          "states": [
+            {
+              "expression": "F8:2 >= 85",
+              "label": "HIGH LEVEL",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#dc2626",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "TANK LEVEL",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#0284c7",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "%",
+            "decimals": 1,
+            "min": 0,
+            "max": 100,
+            "orientation": "vertical",
+            "high_alarm": 85,
+            "low_alarm": 15
+          }
+        },
+        {
+          "id": "p2_temp_bar",
+          "type": "bargraph",
+          "name": "Tank Temperature",
+          "x": 3,
+          "y": 1,
+          "w": 3,
+          "h": 4,
+          "tags": [
+            "F8:3"
+          ],
+          "value_expression": "F8:3",
+          "states": [
+            {
+              "expression": "F8:3 >= 95",
+              "label": "OVER TEMP",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#dc2626",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "TANK TEMP",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#ea580c",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "\u00b0C",
+            "decimals": 1,
+            "min": 0,
+            "max": 120,
+            "orientation": "vertical",
+            "high_alarm": 95,
+            "low_alarm": 20
+          }
+        },
+        {
+          "id": "p2_press_ro",
+          "type": "readout",
+          "name": "Discharge Pressure",
+          "x": 6,
+          "y": 1,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "F8:4"
+          ],
+          "value_expression": "F8:4",
+          "states": [
+            {
+              "expression": "true",
+              "label": "PRESSURE",
+              "message_id": null,
+              "fg": "#38bdf8",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "PSI",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p2_flow_ro",
+          "type": "readout",
+          "name": "Inlet Flow Rate",
+          "x": 9,
+          "y": 1,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "F8:5"
+          ],
+          "value_expression": "F8:5",
+          "states": [
+            {
+              "expression": "true",
+              "label": "FLOW RATE",
+              "message_id": null,
+              "fg": "#34d399",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "GPM",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p2_inlet_ind",
+          "type": "indicator",
+          "name": "Inlet Valve Status",
+          "x": 6,
+          "y": 3,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "B3:0/4"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/4 == 1",
+              "label": "INLET OPEN",
+              "message_id": "106",
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "INLET CLOSED",
+              "message_id": "107",
+              "fg": "#cbd5e1",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p2_disch_ind",
+          "type": "indicator",
+          "name": "Discharge Valve Status",
+          "x": 9,
+          "y": 3,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "B3:0/5"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/5 == 1",
+              "label": "DISCHARGE OPEN",
+              "message_id": "106",
+              "fg": "#ffffff",
+              "bg": "#0284c7",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "DISCHARGE CLOSED",
+              "message_id": "107",
+              "fg": "#cbd5e1",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p2_btn_inlet",
+          "type": "control_button",
+          "name": "Toggle Inlet Valve",
+          "x": 0,
+          "y": 5,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "B3:0/4"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/4 == 1",
+              "label": "CLOSE INLET",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "OPEN INLET",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#475569",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "TOGGLE",
+            "address": "B3:0/4",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p2_btn_disch",
+          "type": "control_button",
+          "name": "Toggle Discharge Valve",
+          "x": 3,
+          "y": 5,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "B3:0/5"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/5 == 1",
+              "label": "CLOSE DISCHARGE",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#0284c7",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "OPEN DISCHARGE",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#475569",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "TOGGLE",
+            "address": "B3:0/5",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p2_btn_sp_low",
+          "type": "control_button",
+          "name": "Setpoint 900 RPM",
+          "x": 6,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [
+            "N7:11"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "N7:11 == 900",
+              "label": "SP: 900 (ACT)",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#38bdf8",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "SET 900 RPM",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#1e3a8a",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "SET",
+            "address": "N7:11",
+            "value": 900,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p2_btn_sp_hi",
+          "type": "control_button",
+          "name": "Setpoint 1200 RPM",
+          "x": 8,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [
+            "N7:11"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "N7:11 == 1200",
+              "label": "SP: 1200 (ACT)",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#38bdf8",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "SET 1200 RPM",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#1e3a8a",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "SET",
+            "address": "N7:11",
+            "value": 1200,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p2_btn_main",
+          "type": "control_button",
+          "name": "Back to Main",
+          "x": 10,
+          "y": 5,
+          "w": 2,
+          "h": 3,
+          "tags": [],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "true",
+              "label": "MAIN OVERVIEW",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "GOTO_PAGE",
+            "address": null,
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": "page_1",
+            "confirm": false
+          },
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "page_3",
+      "number": 3,
+      "title": "Safety Interlocks & Diagnostics",
+      "grid_cols": 12,
+      "grid_rows": 8,
+      "background_color": "#0f172a",
+      "primitives": [
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 0.0,
+          "y1": 5.0,
+          "x2": 12.0,
+          "y2": 5.0,
+          "fill": "none",
+          "stroke": "#334155",
+          "stroke_width": 2.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        }
+      ],
+      "templates": [
+        {
+          "id": "p3_alarm_banner",
+          "type": "alarm_banner",
+          "name": "Active Alarm Banner",
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 1,
+          "tags": [],
+          "value_expression": null,
+          "states": [],
+          "action": null,
+          "options": {
+            "show_ack": true,
+            "max_visible": 2
+          }
+        },
+        {
+          "id": "p3_estop_ind",
+          "type": "indicator",
+          "name": "Emergency Stop Loop",
+          "x": 0,
+          "y": 1,
+          "w": 4,
+          "h": 2,
+          "tags": [
+            "B3:0/7"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/7 == 1",
+              "label": "E-STOP TRIPPED",
+              "message_id": "201",
+              "fg": "#ffffff",
+              "bg": "#b91c1c",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "E-STOP LOOP OK",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p3_guard_ind",
+          "type": "indicator",
+          "name": "Guard Door Switch",
+          "x": 4,
+          "y": 1,
+          "w": 4,
+          "h": 2,
+          "tags": [
+            "B3:0/8"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/8 == 1",
+              "label": "GUARD DOOR OPEN",
+              "message_id": "202",
+              "fg": "#ffffff",
+              "bg": "#b91c1c",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "GUARD LOCKED",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p3_overload_ind",
+          "type": "indicator",
+          "name": "Motor Thermal Overload",
+          "x": 8,
+          "y": 1,
+          "w": 4,
+          "h": 2,
+          "tags": [
+            "B3:0/9"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/9 == 1",
+              "label": "OVERLOAD TRIPPED",
+              "message_id": "203",
+              "fg": "#111827",
+              "bg": "#f59e0b",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "THERMAL OK",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#15803d",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {}
+        },
+        {
+          "id": "p3_amps_ro",
+          "type": "readout",
+          "name": "Motor Current",
+          "x": 0,
+          "y": 3,
+          "w": 4,
+          "h": 2,
+          "tags": [
+            "N7:14"
+          ],
+          "value_expression": "N7:14",
+          "states": [
+            {
+              "expression": "N7:14 > 25",
+              "label": "HIGH CURRENT",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#facc15",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "MOTOR AMPS",
+              "message_id": null,
+              "fg": "#38bdf8",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "AMPS",
+            "decimals": 0
+          }
+        },
+        {
+          "id": "p3_mixrpm_ro",
+          "type": "readout",
+          "name": "Mixer Speed",
+          "x": 4,
+          "y": 3,
+          "w": 4,
+          "h": 2,
+          "tags": [
+            "N7:16"
+          ],
+          "value_expression": "N7:16",
+          "states": [
+            {
+              "expression": "true",
+              "label": "MIXER RPM",
+              "message_id": null,
+              "fg": "#34d399",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "RPM",
+            "decimals": 0
+          }
+        },
+        {
+          "id": "p3_air_ro",
+          "type": "readout",
+          "name": "Supply Air Pressure",
+          "x": 8,
+          "y": 3,
+          "w": 4,
+          "h": 2,
+          "tags": [
+            "F8:1"
+          ],
+          "value_expression": "F8:1",
+          "states": [
+            {
+              "expression": "F8:1 < 50",
+              "label": "LOW AIR",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#dc2626",
+              "blink": true
+            },
+            {
+              "expression": "true",
+              "label": "AIR SUPPLY",
+              "message_id": null,
+              "fg": "#fbbf24",
+              "bg": "#1e293b",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "units": "PSI",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p3_btn_reset",
+          "type": "control_button",
+          "name": "Fault Reset (Hold)",
+          "x": 0,
+          "y": 5,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "B3:0/10"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/10 == 1",
+              "label": "RESETTING...",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#facc15",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "FAULT RESET (HOLD)",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#1d4ed8",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "MOMENTARY",
+            "address": "B3:0/10",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p3_btn_mode",
+          "type": "control_button",
+          "name": "Auto / Manual Mode",
+          "x": 3,
+          "y": 5,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "B3:0/6"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/6 == 1",
+              "label": "MODE: AUTO",
+              "message_id": "108",
+              "fg": "#ffffff",
+              "bg": "#0f766e",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "MODE: MANUAL",
+              "message_id": "109",
+              "fg": "#111827",
+              "bg": "#eab308",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "TOGGLE",
+            "address": "B3:0/6",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p3_btn_horn",
+          "type": "control_button",
+          "name": "Horn Silence",
+          "x": 6,
+          "y": 5,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "B3:0/11"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:0/11 == 1",
+              "label": "HORN SILENCED",
+              "message_id": null,
+              "fg": "#111827",
+              "bg": "#cbd5e1",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "SILENCE HORN",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#b45309",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "TOGGLE",
+            "address": "B3:0/11",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {}
+        },
+        {
+          "id": "p3_btn_main",
+          "type": "control_button",
+          "name": "Back to Main",
+          "x": 9,
+          "y": 5,
+          "w": 3,
+          "h": 3,
+          "tags": [],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "true",
+              "label": "MAIN OVERVIEW",
+              "message_id": null,
+              "fg": "#f8fafc",
+              "bg": "#334155",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "GOTO_PAGE",
+            "address": null,
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": "page_1",
+            "confirm": false
+          },
+          "options": {}
+        }
+      ]
+    },
+    {
+      "id": "page_4",
+      "number": 4,
+      "title": "Breaker Application Adjustment",
+      "grid_cols": 14,
+      "grid_rows": 10,
+      "background_color": "#081b4d",
+      "primitives": [
+        {
+          "type": "text",
+          "x": 2.6,
+          "y": 1.35,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "none",
+          "stroke": "#475569",
+          "stroke_width": 1.0,
+          "stroke_dasharray": null,
+          "text": "LE Guiding",
+          "color": "#d8e5f7",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "rect",
+          "x": 2.4,
+          "y": 1.52,
+          "w": 3.2,
+          "h": 0.14,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "#22c55e",
+          "stroke": "#22c55e",
+          "stroke_width": 1.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 2.4,
+          "y1": 1.66,
+          "x2": 13.7,
+          "y2": 1.66,
+          "fill": "none",
+          "stroke": "#eef5ff",
+          "stroke_width": 1.5,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 2.4,
+          "y1": 1.66,
+          "x2": 5.6,
+          "y2": 2.55,
+          "fill": "none",
+          "stroke": "#eef5ff",
+          "stroke_width": 1.5,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 5.6,
+          "y1": 2.55,
+          "x2": 13.7,
+          "y2": 2.55,
+          "fill": "none",
+          "stroke": "#eef5ff",
+          "stroke_width": 1.5,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 1.8,
+          "y1": 2.12,
+          "x2": 13.7,
+          "y2": 2.12,
+          "fill": "none",
+          "stroke": "#eef5ff",
+          "stroke_width": 1.5,
+          "stroke_dasharray": "24 14",
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "line",
+          "x": 0.0,
+          "y": 0.0,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 5.6,
+          "y1": 1.22,
+          "x2": 5.6,
+          "y2": 2.78,
+          "fill": "none",
+          "stroke": "#eef5ff",
+          "stroke_width": 1.5,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "text",
+          "x": 8.2,
+          "y": 2.02,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "none",
+          "stroke": "#475569",
+          "stroke_width": 1.0,
+          "stroke_dasharray": null,
+          "text": "Breaker Body",
+          "color": "#d8e5f7",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "rect",
+          "x": 0.25,
+          "y": 3.08,
+          "w": 8.65,
+          "h": 0.72,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "#145ad8",
+          "stroke": "#eef5ff",
+          "stroke_width": 2.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        },
+        {
+          "type": "text",
+          "x": 0.55,
+          "y": 3.58,
+          "w": 0.0,
+          "h": 0.0,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "none",
+          "stroke": "#475569",
+          "stroke_width": 1.0,
+          "stroke_dasharray": null,
+          "text": "BREAKER APPLICATION ADJUSTMENT",
+          "color": "#dce9ff",
+          "font_size": 21,
+          "bold": false
+        },
+        {
+          "type": "rect",
+          "x": 0.0,
+          "y": 3.95,
+          "w": 9.25,
+          "h": 6.0,
+          "x1": 0.0,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.0,
+          "fill": "none",
+          "stroke": "#eef5ff",
+          "stroke_width": 2.0,
+          "stroke_dasharray": null,
+          "text": "",
+          "color": "#e2e8f0",
+          "font_size": 14,
+          "bold": false
+        }
+      ],
+      "templates": [
+        {
+          "id": "p4_alarm_banner",
+          "type": "alarm_banner",
+          "name": "Active Alarm Banner",
+          "x": 0,
+          "y": 0,
+          "w": 14,
+          "h": 1,
+          "tags": [],
+          "value_expression": null,
+          "states": [],
+          "action": null,
+          "options": {
+            "show_ack": true,
+            "max_visible": 2
+          }
+        },
+        {
+          "id": "p4_len_tip",
+          "type": "readout",
+          "name": "Length Tip Correction",
+          "x": 0,
+          "y": 4,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "F8:10",
+            "F8:11"
+          ],
+          "value_expression": "F8:10",
+          "states": [
+            {
+              "expression": "true",
+              "label": "LENGHT TIP CORRECTION",
+              "message_id": null,
+              "fg": "#071426",
+              "bg": "#0ed1b2",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "style": "panelmate_stacked",
+            "header_text": "LENGHT TIP\nCORRECTION",
+            "primary_label": "LOWER",
+            "secondary_label": "UPPER",
+            "secondary_value_expression": "F8:11",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p4_tip_le",
+          "type": "readout",
+          "name": "Tip Correc Leading Edge",
+          "x": 3,
+          "y": 4,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "F8:12",
+            "F8:13"
+          ],
+          "value_expression": "F8:12",
+          "states": [
+            {
+              "expression": "true",
+              "label": "TIP CORREC LEADING EDGE",
+              "message_id": null,
+              "fg": "#071426",
+              "bg": "#0ed1b2",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "style": "panelmate_dual",
+            "header_text": "TIP CORREC\nLEADING EDGE",
+            "primary_label": "LOWER",
+            "secondary_label": "UPPER",
+            "secondary_value_expression": "F8:13",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p4_tip_te",
+          "type": "readout",
+          "name": "Tip Correc Trailing Edge",
+          "x": 6,
+          "y": 4,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "F8:14",
+            "F8:15"
+          ],
+          "value_expression": "F8:14",
+          "states": [
+            {
+              "expression": "true",
+              "label": "TIP CORREC TRAILING EDG",
+              "message_id": null,
+              "fg": "#071426",
+              "bg": "#0ed1b2",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "style": "panelmate_dual",
+            "header_text": "TIP CORREC\nTRAILING EDG",
+            "primary_label": "LOWER",
+            "secondary_label": "UPPER",
+            "secondary_value_expression": "F8:15",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p4_off_le",
+          "type": "readout",
+          "name": "Offset Leading Edge",
+          "x": 0,
+          "y": 7,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "F8:16",
+            "F8:17"
+          ],
+          "value_expression": "F8:16",
+          "states": [
+            {
+              "expression": "true",
+              "label": "OFFSET LEADING EDGE",
+              "message_id": null,
+              "fg": "#071426",
+              "bg": "#0ed1b2",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "style": "panelmate_dual",
+            "header_text": "OFFSET\nLEADING EDGE",
+            "primary_label": "LOWER",
+            "secondary_label": "UPPER",
+            "secondary_value_expression": "F8:17",
+            "decimals": 1,
+            "selected": true
+          }
+        },
+        {
+          "id": "p4_off_te",
+          "type": "readout",
+          "name": "Offset Trailing Edge",
+          "x": 3,
+          "y": 7,
+          "w": 3,
+          "h": 3,
+          "tags": [
+            "F8:18",
+            "F8:19"
+          ],
+          "value_expression": "F8:18",
+          "states": [
+            {
+              "expression": "true",
+              "label": "OFFSET TRAILING EDG",
+              "message_id": null,
+              "fg": "#071426",
+              "bg": "#0ed1b2",
+              "blink": false
+            }
+          ],
+          "action": null,
+          "options": {
+            "style": "panelmate_dual",
+            "header_text": "OFFSET\nTRAILING EDG",
+            "primary_label": "LOWER",
+            "secondary_label": "UPPER",
+            "secondary_value_expression": "F8:19",
+            "decimals": 1
+          }
+        },
+        {
+          "id": "p4_btn_reset_bumps",
+          "type": "control_button",
+          "name": "Reset Bumps",
+          "x": 6,
+          "y": 8,
+          "w": 3,
+          "h": 2,
+          "tags": [
+            "B3:1/0"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:1/0 == 1",
+              "label": "RESETTING\nBUMPS...",
+              "message_id": null,
+              "fg": "#071426",
+              "bg": "#facc15",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "RESET\nBUMPS",
+              "message_id": null,
+              "fg": "#eef5ff",
+              "bg": "#145ad8",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "MOMENTARY",
+            "address": "B3:1/0",
+            "value": null,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {
+            "classic_clean": true
+          }
+        },
+        {
+          "id": "p4_btn_upper_brk",
+          "type": "control_button",
+          "name": "Upper Breaker",
+          "x": 10,
+          "y": 8,
+          "w": 2,
+          "h": 2,
+          "tags": [
+            "B3:1/1"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:1/1 == 1",
+              "label": "UPPER\nBREAKER",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#145ad8",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "UPPER\nBREAKER",
+              "message_id": null,
+              "fg": "#0a1f44",
+              "bg": "#4f79ab",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "SET",
+            "address": "B3:1/1",
+            "value": 1,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {
+            "classic_clean": true
+          }
+        },
+        {
+          "id": "p4_btn_lower_brk",
+          "type": "control_button",
+          "name": "Lower Breaker",
+          "x": 12,
+          "y": 8,
+          "w": 2,
+          "h": 2,
+          "tags": [
+            "B3:1/2"
+          ],
+          "value_expression": null,
+          "states": [
+            {
+              "expression": "B3:1/2 == 1",
+              "label": "LOWER\nBREAKER",
+              "message_id": null,
+              "fg": "#ffffff",
+              "bg": "#145ad8",
+              "blink": false
+            },
+            {
+              "expression": "true",
+              "label": "LOWER\nBREAKER",
+              "message_id": null,
+              "fg": "#0a1f44",
+              "bg": "#4f79ab",
+              "blink": false
+            }
+          ],
+          "action": {
+            "type": "SET",
+            "address": "B3:1/2",
+            "value": 1,
+            "press_value": 1,
+            "release_value": 0,
+            "target_page": null,
+            "confirm": false
+          },
+          "options": {
+            "classic_clean": true
+          }
+        }
+      ]
+    }
+  ]
+}

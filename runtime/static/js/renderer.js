@@ -1,0 +1,883 @@
+/**
+ * Modular PanelMate Template & Static SVG Primitive Renderer.
+ *
+ * Supports all five PanelMate template types:
+ *  - indicator
+ *  - readout
+ *  - bargraph (precision SVG vertical & horizontal bargraphs with alarm markers)
+ *  - control_button (SET, RESET, MOMENTARY with heartbeat, TOGGLE, GOTO_PAGE)
+ *  - alarm_banner
+ */
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createSvgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+function formatNumber(val, decimals = 0) {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
+  return Number(val).toFixed(decimals);
+}
+
+/**
+ * Derive an explicit non-color accessibility cue from label/state so
+ * color-blind operators in Accessible Mode always have redundant text cues.
+ */
+function inferStatusCue(label = "", blink = false) {
+  const upper = label.toUpperCase();
+  if (blink || upper.includes("FAULT") || upper.includes("TRIP") || upper.includes("E-STOP") || upper.includes("OVER")) {
+    return "[FAULT]";
+  }
+  if (upper.includes("HIGH") || upper.includes("LOW") || upper.includes("WARN")) {
+    return "[WARN]";
+  }
+  if (upper.includes("RUN") || upper.includes("OPEN") || upper.includes("ON") || upper.includes("ACTIVE") || upper.includes("OK") || upper.includes("LOCKED")) {
+    return "[OK]";
+  }
+  return "[IDLE]";
+}
+
+export class PageRenderer {
+  constructor({ gridEl, svgEl, onDiscreteAction, onMomentaryPress, onMomentaryRelease, onAckAlarm, onEditValue }) {
+    this.gridEl = gridEl;
+    this.svgEl = svgEl;
+    this.onDiscreteAction = onDiscreteAction;
+    this.onMomentaryPress = onMomentaryPress;
+    this.onMomentaryRelease = onMomentaryRelease;
+    this.onAckAlarm = onAckAlarm;
+    this.onEditValue = onEditValue;
+
+    this.currentPage = null;
+    this.selectedTemplateId = null;
+    this.widgetRefs = new Map(); // templateId -> { tpl, root, refs }
+  }
+
+  setSelectedTemplate(templateId) {
+    this.selectedTemplateId = templateId;
+    for (const [id, entry] of this.widgetRefs.entries()) {
+      entry.root.classList.toggle("pm-selected", id === templateId);
+    }
+  }
+
+  renderPage(page) {
+    this.currentPage = page;
+    this.widgetRefs.clear();
+
+    const cols = page.grid_cols || 12;
+    const rows = page.grid_rows || 8;
+    this.gridEl.style.setProperty("--grid-cols", String(cols));
+    this.gridEl.style.setProperty("--grid-rows", String(rows));
+
+    this._renderPrimitives(page.primitives || [], cols, rows);
+
+    this.gridEl.innerHTML = "";
+    let defaultSelected = null;
+    for (const tpl of page.templates || []) {
+      const built = this._buildTemplate(tpl);
+      if (!built) continue;
+      const { root, refs } = built;
+
+      // 1-indexed CSS grid coordinates matching PanelMate cell positions
+      root.style.gridColumn = `${tpl.x + 1} / span ${tpl.w}`;
+      root.style.gridRow = `${tpl.y + 1} / span ${tpl.h}`;
+      root.dataset.templateId = tpl.id;
+      root.dataset.templateType = tpl.type;
+      if (tpl.options?.selected) {
+        defaultSelected = tpl.id;
+      }
+
+      this.gridEl.appendChild(root);
+      this.widgetRefs.set(tpl.id, { tpl, root, refs });
+    }
+    this.setSelectedTemplate(defaultSelected);
+  }
+
+  _renderPrimitives(primitives, cols, rows) {
+    this.svgEl.innerHTML = "";
+    this.svgEl.setAttribute("viewBox", `0 0 ${cols * 100} ${rows * 100}`);
+
+    for (const prim of primitives) {
+      if (prim.type === "rect") {
+        const attrs = {
+          x: prim.x * 100,
+          y: prim.y * 100,
+          width: prim.w * 100,
+          height: prim.h * 100,
+          fill: prim.fill || "none",
+          stroke: prim.stroke || "#334155",
+          "stroke-width": (prim.stroke_width || 1) * 1.5,
+          rx: 0,
+        };
+        if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
+        this.svgEl.appendChild(createSvgEl("rect", attrs));
+      } else if (prim.type === "line") {
+        const attrs = {
+          x1: prim.x1 * 100,
+          y1: prim.y1 * 100,
+          x2: prim.x2 * 100,
+          y2: prim.y2 * 100,
+          stroke: prim.stroke || "#475569",
+          "stroke-width": (prim.stroke_width || 2) * 1.5,
+        };
+        if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
+        this.svgEl.appendChild(createSvgEl("line", attrs));
+      } else if (prim.type === "text") {
+        const textEl = createSvgEl("text", {
+          x: prim.x * 100,
+          y: prim.y * 100,
+          fill: prim.color || "#e2e8f0",
+          "font-size": (prim.font_size || 14) * 1.85,
+          "font-weight": prim.bold ? "700" : "500",
+          "font-family": "var(--font-mono)",
+          "letter-spacing": "1.2",
+        });
+        textEl.textContent = prim.text || "";
+        this.svgEl.appendChild(textEl);
+      }
+    }
+  }
+
+  _buildTemplate(tpl) {
+    switch (tpl.type) {
+      case "alarm_banner":
+        return this._buildAlarmBanner(tpl);
+      case "indicator":
+        return this._buildIndicator(tpl);
+      case "readout":
+        return this._buildReadout(tpl);
+      case "bargraph":
+        return this._buildBargraph(tpl);
+      case "control_button":
+        return this._buildControlButton(tpl);
+      default:
+        return null;
+    }
+  }
+
+  _buildAlarmBanner(tpl) {
+    const root = document.createElement("section");
+    root.className = "pm-widget pm-alarm-banner";
+    root.setAttribute("role", "region");
+    root.setAttribute("aria-label", tpl.name || "Active Alarms");
+    root.setAttribute("aria-live", "assertive");
+
+    const content = document.createElement("div");
+    content.className = "alarm-banner-content";
+
+    const pill = document.createElement("span");
+    pill.className = "alarm-pill-label";
+    pill.textContent = "ALARMS: 0";
+
+    const ticker = document.createElement("span");
+    ticker.className = "alarm-ticker";
+    ticker.textContent = "NO ACTIVE ALARMS — SYSTEM NORMAL";
+
+    content.append(pill, ticker);
+    root.appendChild(content);
+
+    let ackBtn = null;
+    if (tpl.options?.show_ack !== false) {
+      ackBtn = document.createElement("button");
+      ackBtn.type = "button";
+      ackBtn.className = "alarm-ack-btn hidden";
+      ackBtn.textContent = "ACK ALARM";
+      ackBtn.setAttribute("aria-label", "Acknowledge active alarms");
+      ackBtn.addEventListener("click", () => this.onAckAlarm(null));
+      root.appendChild(ackBtn);
+    }
+
+    return { root, refs: { pill, ticker, ackBtn } };
+  }
+
+  _buildIndicator(tpl) {
+    const root = document.createElement("section");
+    root.className = "pm-widget pm-indicator";
+    root.setAttribute("role", "status");
+    root.setAttribute("aria-live", "polite");
+    root.setAttribute("aria-label", tpl.name);
+
+    const header = document.createElement("div");
+    header.className = "pm-widget-header";
+
+    const title = document.createElement("span");
+    title.textContent = tpl.name;
+
+    const tagBadge = document.createElement("span");
+    tagBadge.className = "pm-tag-badge";
+    tagBadge.textContent = (tpl.tags || [])[0] || "";
+
+    header.append(title, tagBadge);
+
+    const body = document.createElement("div");
+    body.className = "pm-indicator-body";
+
+    const led = document.createElement("span");
+    led.className = "pm-led";
+    led.setAttribute("aria-hidden", "true");
+
+    const label = document.createElement("span");
+    label.className = "pm-indicator-label";
+    label.textContent = "--";
+
+    body.append(led, label);
+
+    const cue = document.createElement("span");
+    cue.className = "pm-a11y-cue";
+    cue.textContent = "[IDLE]";
+
+    root.append(header, body, cue);
+    return { root, refs: { led, label, cue } };
+  }
+
+  _buildReadout(tpl) {
+    const opts = tpl.options || {};
+    const style = opts.style || "standard";
+
+    if (style === "panelmate_dual") {
+      return this._buildPanelMateDualReadout(tpl, opts);
+    }
+    if (style === "panelmate_stacked") {
+      return this._buildPanelMateStackedReadout(tpl, opts);
+    }
+
+    const root = document.createElement("section");
+    root.className = "pm-widget pm-readout";
+    root.setAttribute("role", "status");
+    root.setAttribute("aria-live", "polite");
+    root.setAttribute("aria-label", tpl.name);
+
+    const header = document.createElement("div");
+    header.className = "pm-widget-header";
+
+    const title = document.createElement("span");
+    title.textContent = tpl.name;
+
+    const tagBadge = document.createElement("span");
+    tagBadge.className = "pm-tag-badge";
+    tagBadge.textContent = tpl.value_expression || (tpl.tags || [])[0] || "";
+
+    header.append(title, tagBadge);
+
+    const main = document.createElement("div");
+    main.className = "pm-readout-main";
+
+    const valEl = document.createElement("span");
+    valEl.className = "pm-readout-value";
+    valEl.textContent = "--";
+
+    const unitEl = document.createElement("span");
+    unitEl.className = "pm-readout-units";
+    unitEl.textContent = opts.units || "";
+
+    main.append(valEl, unitEl);
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "pm-readout-status";
+    statusEl.textContent = tpl.name.toUpperCase();
+
+    root.append(header, main, statusEl);
+    return { root, refs: { style: "standard", valEl, unitEl, statusEl } };
+  }
+
+  _buildPanelMateDualReadout(tpl, opts) {
+    const root = document.createElement("section");
+    root.className = "pm-widget pm-readout pm-style-dual";
+    root.setAttribute("role", "region");
+    root.setAttribute("aria-label", tpl.name);
+
+    const cap = document.createElement("div");
+    cap.className = "pm-dual-cap";
+    cap.textContent = opts.header_text || tpl.name;
+
+    const rows = document.createElement("div");
+    rows.className = "pm-dual-rows";
+
+    const primaryLabel = opts.primary_label || "LOWER";
+    const secondaryLabel = opts.secondary_label || "UPPER";
+    const primaryTag = tpl.value_expression || (tpl.tags || [])[0] || "";
+    const secondaryTag = opts.secondary_value_expression || (tpl.tags || [])[1] || "";
+
+    const row1 = document.createElement("button");
+    row1.type = "button";
+    row1.className = "pm-dual-row primary";
+    row1.setAttribute("aria-label", `${tpl.name} ${primaryLabel} (${primaryTag})`);
+
+    const r1Label = document.createElement("span");
+    r1Label.className = "pm-dual-row-label";
+    r1Label.textContent = primaryLabel;
+
+    const r1Wrap = document.createElement("div");
+    r1Wrap.className = "pm-dual-row-valwrap";
+    const valEl = document.createElement("span");
+    valEl.className = "pm-dual-row-val";
+    valEl.textContent = "--";
+    r1Wrap.appendChild(valEl);
+    row1.append(r1Label, r1Wrap);
+
+    const row2 = document.createElement("button");
+    row2.type = "button";
+    row2.className = "pm-dual-row secondary";
+    row2.setAttribute("aria-label", `${tpl.name} ${secondaryLabel} (${secondaryTag})`);
+
+    const r2Label = document.createElement("span");
+    r2Label.className = "pm-dual-row-label";
+    r2Label.textContent = secondaryLabel;
+
+    const r2Wrap = document.createElement("div");
+    r2Wrap.className = "pm-dual-row-valwrap";
+    const arrow = document.createElement("span");
+    arrow.className = "pm-entry-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.innerHTML = "&#9654;";
+    const secValEl = document.createElement("span");
+    secValEl.className = "pm-dual-row-val";
+    secValEl.textContent = "--";
+    r2Wrap.append(arrow, secValEl);
+    row2.append(r2Label, r2Wrap);
+
+    const decimals = Number(opts.decimals ?? 1);
+    const refs = { style: "panelmate_dual", valEl, secValEl, lastVal: 0, lastSecVal: 0, decimals };
+
+    row1.addEventListener("click", () => {
+      this.setSelectedTemplate(tpl.id);
+      if (this.onEditValue && primaryTag) {
+        this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: primaryLabel, address: primaryTag, currentValue: refs.lastVal, decimals });
+      }
+    });
+    row2.addEventListener("click", () => {
+      this.setSelectedTemplate(tpl.id);
+      if (this.onEditValue && secondaryTag) {
+        this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: secondaryLabel, address: secondaryTag, currentValue: refs.lastSecVal, decimals });
+      }
+    });
+
+    rows.append(row1, row2);
+    root.append(cap, rows);
+    return { root, refs };
+  }
+
+  _buildPanelMateStackedReadout(tpl, opts) {
+    const root = document.createElement("section");
+    root.className = "pm-widget pm-readout pm-style-stacked";
+    root.setAttribute("role", "region");
+    root.setAttribute("aria-label", tpl.name);
+
+    const title = document.createElement("div");
+    title.className = "pm-stacked-title";
+    title.textContent = opts.header_text || tpl.name;
+
+    const primaryLabel = opts.primary_label || "LOWER";
+    const secondaryLabel = opts.secondary_label || "UPPER";
+    const primaryTag = tpl.value_expression || (tpl.tags || [])[0] || "";
+    const secondaryTag = opts.secondary_value_expression || (tpl.tags || [])[1] || "";
+
+    const makeBox = (labelText, extraClass, ariaTag) => {
+      const box = document.createElement("button");
+      box.type = "button";
+      box.className = `pm-stacked-box ${extraClass}`;
+      box.setAttribute("aria-label", `${tpl.name} ${labelText} (${ariaTag})`);
+
+      const lbl = document.createElement("div");
+      lbl.className = "pm-stacked-box-label";
+      lbl.textContent = labelText;
+
+      const row = document.createElement("div");
+      row.className = "pm-stacked-box-row";
+
+      const badge = document.createElement("span");
+      badge.className = "pm-stacked-arrow-badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.innerHTML = "&#9654;";
+
+      const val = document.createElement("span");
+      val.className = "pm-stacked-box-val";
+      val.textContent = "--";
+
+      row.append(badge, val);
+      box.append(lbl, row);
+      return { box, val };
+    };
+
+    const b1 = makeBox(primaryLabel, "primary", primaryTag);
+    const b2 = makeBox(secondaryLabel, "secondary", secondaryTag);
+
+    const decimals = Number(opts.decimals ?? 1);
+    const refs = { style: "panelmate_stacked", valEl: b1.val, secValEl: b2.val, lastVal: 0, lastSecVal: 0, decimals };
+
+    b1.box.addEventListener("click", () => {
+      this.setSelectedTemplate(tpl.id);
+      if (this.onEditValue && primaryTag) {
+        this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: primaryLabel, address: primaryTag, currentValue: refs.lastVal, decimals });
+      }
+    });
+    b2.box.addEventListener("click", () => {
+      this.setSelectedTemplate(tpl.id);
+      if (this.onEditValue && secondaryTag) {
+        this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: secondaryLabel, address: secondaryTag, currentValue: refs.lastSecVal, decimals });
+      }
+    });
+
+    root.append(title, b1.box, b2.box);
+    return { root, refs };
+  }
+
+  _buildBargraph(tpl) {
+    const opts = tpl.options || {};
+    const orientation = opts.orientation === "horizontal" ? "horizontal" : "vertical";
+    const min = Number(opts.min ?? 0);
+    const max = Number(opts.max ?? 100);
+    const highAlarm = opts.high_alarm !== undefined ? Number(opts.high_alarm) : null;
+    const lowAlarm = opts.low_alarm !== undefined ? Number(opts.low_alarm) : null;
+
+    const root = document.createElement("section");
+    root.className = "pm-widget pm-bargraph";
+    root.setAttribute("role", "progressbar");
+    root.setAttribute("aria-label", tpl.name);
+    root.setAttribute("aria-valuemin", String(min));
+    root.setAttribute("aria-valuemax", String(max));
+    root.setAttribute("aria-valuenow", String(min));
+
+    const header = document.createElement("div");
+    header.className = "pm-widget-header";
+
+    const title = document.createElement("span");
+    title.textContent = tpl.name;
+
+    const tagBadge = document.createElement("span");
+    tagBadge.className = "pm-tag-badge";
+    tagBadge.textContent = tpl.value_expression || (tpl.tags || [])[0] || "";
+
+    header.append(title, tagBadge);
+
+    const svgWrap = document.createElement("div");
+    svgWrap.className = "pm-bargraph-svg-wrap";
+
+    let svg, fillRect;
+
+    if (orientation === "vertical") {
+      svg = createSvgEl("svg", {
+        class: "pm-bargraph-svg",
+        viewBox: "0 0 120 180",
+        preserveAspectRatio: "xMidYMid meet",
+        "aria-hidden": "true",
+      });
+
+      // Track background
+      svg.appendChild(
+        createSvgEl("rect", {
+          x: 42,
+          y: 10,
+          width: 48,
+          height: 160,
+          rx: 4,
+          fill: "#0b1120",
+          stroke: "#475569",
+          "stroke-width": 2,
+        })
+      );
+
+      // Dynamic fill bar
+      fillRect = createSvgEl("rect", {
+        x: 45,
+        y: 168,
+        width: 42,
+        height: 0,
+        rx: 2,
+        fill: "#0284c7",
+      });
+      svg.appendChild(fillRect);
+
+      // Graduation ticks & scale labels
+      for (let i = 0; i <= 4; i++) {
+        const frac = i / 4;
+        const y = 170 - frac * 160;
+        const tickVal = Math.round(min + frac * (max - min));
+        svg.appendChild(
+          createSvgEl("line", { x1: 34, y1: y, x2: 42, y2: y, stroke: "#94a3b8", "stroke-width": 1.5 })
+        );
+        const label = createSvgEl("text", {
+          x: 30,
+          y: y + 4,
+          "text-anchor": "end",
+          fill: "#94a3b8",
+          "font-size": 10,
+          "font-family": "var(--font-mono)",
+        });
+        label.textContent = String(tickVal);
+        svg.appendChild(label);
+      }
+
+      // Alarm setpoint markers
+      if (highAlarm !== null) {
+        const frac = clamp((highAlarm - min) / (max - min || 1), 0, 1);
+        const y = 170 - frac * 160;
+        svg.appendChild(
+          createSvgEl("line", {
+            x1: 42,
+            y1: y,
+            x2: 96,
+            y2: y,
+            stroke: "#ef4444",
+            "stroke-width": 2,
+            "stroke-dasharray": "4 2",
+          })
+        );
+      }
+      if (lowAlarm !== null) {
+        const frac = clamp((lowAlarm - min) / (max - min || 1), 0, 1);
+        const y = 170 - frac * 160;
+        svg.appendChild(
+          createSvgEl("line", {
+            x1: 42,
+            y1: y,
+            x2: 96,
+            y2: y,
+            stroke: "#f59e0b",
+            "stroke-width": 2,
+            "stroke-dasharray": "4 2",
+          })
+        );
+      }
+    } else {
+      // Horizontal SVG bargraph with crisp non-stretched HTML scale ticks
+      svgWrap.classList.add("horizontal");
+      svg = createSvgEl("svg", {
+        class: "pm-bargraph-svg",
+        viewBox: "0 0 300 34",
+        preserveAspectRatio: "none",
+        "aria-hidden": "true",
+      });
+
+      svg.appendChild(
+        createSvgEl("rect", {
+          x: 2,
+          y: 4,
+          width: 296,
+          height: 26,
+          rx: 4,
+          fill: "#0b1120",
+          stroke: "#475569",
+          "stroke-width": 2,
+        })
+      );
+
+      fillRect = createSvgEl("rect", {
+        x: 5,
+        y: 7,
+        width: 0,
+        height: 20,
+        rx: 2,
+        fill: "#0284c7",
+      });
+      svg.appendChild(fillRect);
+
+      if (highAlarm !== null) {
+        const frac = clamp((highAlarm - min) / (max - min || 1), 0, 1);
+        const x = 5 + frac * 290;
+        svg.appendChild(
+          createSvgEl("line", {
+            x1: x,
+            y1: 1,
+            x2: x,
+            y2: 33,
+            stroke: "#ef4444",
+            "stroke-width": 2.5,
+            "stroke-dasharray": "4 2",
+          })
+        );
+      }
+
+      const scaleRow = document.createElement("div");
+      scaleRow.className = "pm-bargraph-ticks";
+      scaleRow.setAttribute("aria-hidden", "true");
+      for (let i = 0; i <= 4; i++) {
+        const tickSpan = document.createElement("span");
+        tickSpan.textContent = String(Math.round(min + (i / 4) * (max - min)));
+        scaleRow.appendChild(tickSpan);
+      }
+      svgWrap.append(svg, scaleRow);
+    }
+
+    if (orientation === "vertical") {
+      svgWrap.appendChild(svg);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "pm-bargraph-footer";
+
+    const valEl = document.createElement("span");
+    valEl.className = "pm-bargraph-val";
+    valEl.textContent = `-- ${opts.units || ""}`;
+
+    const stateEl = document.createElement("span");
+    stateEl.className = "pm-bargraph-state";
+    stateEl.textContent = tpl.name.toUpperCase();
+
+    footer.append(valEl, stateEl);
+    root.append(header, svgWrap, footer);
+
+    return {
+      root,
+      refs: {
+        fillRect,
+        valEl,
+        stateEl,
+        orientation,
+        min,
+        max,
+        decimals: Number(opts.decimals ?? 1),
+        units: opts.units || "",
+      },
+    };
+  }
+
+  _buildControlButton(tpl) {
+    const action = tpl.action || { type: "SET" };
+    const isMomentary = action.type === "MOMENTARY";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = `ctrl-${tpl.id}`;
+    btn.className = `pm-control-btn${tpl.options?.classic_clean ? " pm-btn-classic-clean" : ""}`;
+    btn.setAttribute(
+      "aria-label",
+      `${tpl.name} (${action.type}${action.address ? ` ${action.address}` : ""})`
+    );
+    if (action.type === "TOGGLE" || isMomentary) {
+      btn.setAttribute("aria-pressed", "false");
+    }
+
+    const typeBadge = document.createElement("span");
+    typeBadge.className = "pm-btn-action-type";
+    typeBadge.textContent = isMomentary ? "MOMENTARY · HOLD" : action.type.replace("_", " ");
+
+    const label = document.createElement("span");
+    label.className = "pm-btn-label";
+    label.textContent = tpl.states?.[tpl.states.length - 1]?.label || tpl.name;
+
+    const footer = document.createElement("span");
+    footer.className = "pm-btn-footer";
+    footer.textContent = action.address || action.target_page || "";
+
+    btn.append(typeBadge, label, footer);
+
+    if (isMomentary) {
+      let holding = false;
+
+      const beginHold = (e) => {
+        if (holding) return;
+        holding = true;
+        btn.classList.add("is-pressed", "is-holding");
+        btn.setAttribute("aria-pressed", "true");
+        if (e.pointerId !== undefined && btn.setPointerCapture) {
+          try {
+            btn.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore capture error
+          }
+        }
+        this.onMomentaryPress(tpl.id, action.address);
+      };
+
+      const endHold = () => {
+        if (!holding) return;
+        holding = false;
+        btn.classList.remove("is-pressed", "is-holding");
+        btn.setAttribute("aria-pressed", "false");
+        this.onMomentaryRelease(tpl.id);
+      };
+
+      btn.addEventListener("pointerdown", (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        beginHold(e);
+      });
+      btn.addEventListener("pointerup", endHold);
+      btn.addEventListener("pointercancel", endHold);
+      btn.addEventListener("lostpointercapture", endHold);
+      btn.addEventListener("blur", endHold);
+
+      // Accessible keyboard hold support (Space or Enter)
+      btn.addEventListener("keydown", (e) => {
+        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+          e.preventDefault();
+          beginHold(e);
+        }
+      });
+      btn.addEventListener("keyup", (e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          endHold();
+        }
+      });
+    } else {
+      btn.addEventListener("click", () => {
+        this.onDiscreteAction(tpl.id, action);
+      });
+    }
+
+    return { root: btn, refs: { typeBadge, label, footer, action } };
+  }
+
+  applyStateUpdate(payload) {
+    const templatesData = payload.templates || {};
+    const alarms = payload.alarms || [];
+    const accessible = document.documentElement.dataset.mode === "accessible";
+
+    for (const [tplId, entry] of this.widgetRefs.entries()) {
+      const { tpl, root, refs } = entry;
+
+      if (tpl.type === "alarm_banner") {
+        this._updateAlarmBanner(root, refs, alarms);
+        continue;
+      }
+
+      const data = templatesData[tplId];
+      if (!data) continue;
+      const st = data.state;
+      const val = data.value;
+      const secVal = data.secondary_value;
+
+      if (tpl.type === "indicator") {
+        this._updateIndicator(root, refs, st, accessible);
+      } else if (tpl.type === "readout") {
+        this._updateReadout(root, refs, tpl, st, val, secVal, accessible);
+      } else if (tpl.type === "bargraph") {
+        this._updateBargraph(root, refs, st, val, accessible);
+      } else if (tpl.type === "control_button") {
+        this._updateControlButton(root, refs, st, val, accessible);
+      }
+    }
+  }
+
+  _updateAlarmBanner(root, refs, alarms) {
+    const unacked = alarms.filter((a) => !a.acknowledged);
+    if (alarms.length === 0) {
+      root.classList.remove("has-alarms", "pm-blink");
+      refs.pill.textContent = "ALARMS: 0";
+      refs.ticker.textContent = "NO ACTIVE ALARMS — SYSTEM NORMAL";
+      if (refs.ackBtn) refs.ackBtn.classList.add("hidden");
+      return;
+    }
+
+    root.classList.add("has-alarms");
+    root.classList.toggle("pm-blink", unacked.length > 0);
+    refs.pill.textContent = `ALARMS: ${alarms.length}${unacked.length ? ` (${unacked.length} UNACK)` : ""}`;
+    refs.ticker.textContent = alarms
+      .slice(0, 3)
+      .map((a) => `[${a.code} ${a.priority.toUpperCase()}] ${a.text}${a.acknowledged ? " (ACK)" : ""}`)
+      .join("   |   ");
+
+    if (refs.ackBtn) {
+      refs.ackBtn.classList.toggle("hidden", unacked.length === 0);
+    }
+  }
+
+  _updateIndicator(root, refs, st, accessible) {
+    const label = st?.label || "OFF";
+    const blink = Boolean(st?.blink);
+    refs.label.textContent = label;
+    refs.cue.textContent = inferStatusCue(label, blink);
+    root.classList.toggle("pm-blink", blink);
+
+    if (accessible) {
+      root.style.backgroundColor = blink ? "#7f0000" : "#0a0a0a";
+      root.style.color = blink ? "#ffffff" : "#ffeb3b";
+      root.style.borderColor = blink ? "#ff3b30" : "#ffffff";
+      refs.led.style.backgroundColor = st?.bg || "#ffffff";
+    } else {
+      root.style.backgroundColor = st?.bg || "#334155";
+      root.style.color = st?.fg || "#f8fafc";
+      root.style.borderColor = "rgba(255,255,255,0.22)";
+      refs.led.style.backgroundColor = st?.fg || "#ffffff";
+    }
+  }
+
+  _updateReadout(root, refs, tpl, st, val, secVal, accessible) {
+    const decimals = Number(tpl.options?.decimals ?? 0);
+    if (refs.style === "panelmate_dual" || refs.style === "panelmate_stacked") {
+      refs.lastVal = val ?? 0;
+      refs.lastSecVal = secVal ?? 0;
+      refs.valEl.textContent = formatNumber(val, decimals);
+      refs.secValEl.textContent = formatNumber(secVal, decimals);
+      root.classList.toggle("pm-blink", Boolean(st?.blink));
+      return;
+    }
+
+    const formatted = formatNumber(val, decimals);
+    refs.valEl.textContent = formatted;
+    refs.statusEl.textContent = st?.label || tpl.name.toUpperCase();
+    root.classList.toggle("pm-blink", Boolean(st?.blink));
+
+    if (accessible) {
+      root.style.backgroundColor = "#000000";
+      root.style.color = st?.blink ? "#ffeb3b" : "#ffffff";
+      root.style.borderColor = st?.blink ? "#ff3b30" : "#ffffff";
+      refs.valEl.style.color = st?.blink ? "#ffeb3b" : "#00e5ff";
+    } else {
+      root.style.backgroundColor = st?.bg || "#1e293b";
+      root.style.color = "#f8fafc";
+      root.style.borderColor = st?.blink ? "#facc15" : "#4c6ea8";
+      refs.valEl.style.color = st?.fg || "#38bdf8";
+    }
+  }
+
+  _updateBargraph(root, refs, st, val, accessible) {
+    const num = Number(val ?? refs.min);
+    const frac = clamp((num - refs.min) / (refs.max - refs.min || 1), 0, 1);
+
+    root.setAttribute("aria-valuenow", String(num));
+    root.setAttribute("aria-valuetext", `${formatNumber(num, refs.decimals)} ${refs.units} (${st?.label || ""})`);
+    root.classList.toggle("pm-blink", Boolean(st?.blink));
+
+    const fillColor = accessible
+      ? (st?.blink ? "#ff3b30" : "#00e5ff")
+      : (st?.bg || "#0284c7");
+    refs.fillRect.setAttribute("fill", fillColor);
+
+    if (refs.orientation === "vertical") {
+      const h = Math.round(frac * 156);
+      refs.fillRect.setAttribute("height", String(h));
+      refs.fillRect.setAttribute("y", String(168 - h));
+    } else {
+      const w = Math.round(frac * 290);
+      refs.fillRect.setAttribute("width", String(w));
+    }
+
+    refs.valEl.textContent = `${formatNumber(num, refs.decimals)} ${refs.units}`.trim();
+    refs.stateEl.textContent = st?.label || "";
+    if (accessible) {
+      root.style.borderColor = st?.blink ? "#ff3b30" : "#ffffff";
+    } else {
+      root.style.borderColor = st?.blink ? "#ef4444" : "#334155";
+    }
+  }
+
+  _updateControlButton(root, refs, st, val, accessible) {
+    if (st) {
+      refs.label.textContent = st.label || root.dataset.templateId;
+      root.classList.toggle("pm-blink", Boolean(st.blink));
+      if (accessible) {
+        root.style.backgroundColor = "#0a0a0a";
+        root.style.color = "#ffffff";
+        root.style.borderColor = st.index === 0 && refs.action.type !== "GOTO_PAGE" ? "#ffeb3b" : "#00e5ff";
+      } else {
+        root.style.backgroundColor = st.bg || "#145ad8";
+        root.style.color = st.fg || "#ffffff";
+        root.style.borderColor = "";
+      }
+    }
+    if (refs.action.type === "TOGGLE") {
+      root.setAttribute("aria-pressed", val ? "true" : "false");
+    }
+  }
+}

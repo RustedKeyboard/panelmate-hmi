@@ -1,0 +1,25 @@
+[Unit]
+Description=PanelMate Open HMI FastAPI Backend
+Documentation=https://github.com/your-org/panelmate-hmi
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hmi
+Group=hmi
+WorkingDirectory=/opt/panelmate-hmi
+Environment=PYTHONUNBUFFERED=1
+Environment=HMI_CONFIG=/opt/panelmate-hmi/config.json
+ExecStart=/opt/panelmate-hmi/.venv/bin/uvicorn runtime.app:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=2
+
+# Basic service hardening suitable for dedicated shop-floor industrial PCs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/panelmate-hmi
+
+[Install]
+WantedBy=multi-user.target

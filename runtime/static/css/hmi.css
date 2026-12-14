@@ -1,0 +1,1424 @@
+/* ==========================================================================
+   PanelMate Open HMI — Shop-Floor Industrial Stylesheet
+   Supports:
+     - Classic Mode (data-mode="classic"): PanelMate Power Pro bezel & layout
+     - Accessible Mode (data-mode="accessible"): High-contrast WCAG AAA,
+       non-color status cues, scalable typography, strong keyboard focus rings
+   ========================================================================== */
+
+:root {
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Consolas", "Liberation Mono", monospace;
+
+  --font-scale: 1;
+  --base-size: calc(15px * var(--font-scale));
+
+  /* Classic PanelMate Power Series Industrial Palette */
+  --bg-chassis: #181a1d;
+  --bg-topbar: #14171c;
+  --bg-canvas: #081b4d;
+  --bg-surface: #0e286b;
+  --bg-surface-elevated: #15368a;
+  --pm-royal: #145ad8;
+  --pm-turquoise: #0ed1b2;
+  --pm-inset-gray: #ced8e1;
+  --pm-ink-dark: #071426;
+  --pm-steel-btn: #3b6ea5;
+  --border-subtle: #4c6ea8;
+  --border-strong: #d8e5f7;
+  --text-primary: #f4f8ff;
+  --text-secondary: #a8c4e8;
+  --accent-primary: #22d3ee;
+  --accent-ok: #22c55e;
+  --accent-warn: #facc15;
+  --accent-danger: #ef4444;
+  --focus-ring: #ffffff;
+
+  --cell-gap: 10px;
+  --radius-sm: 4px;
+  --radius-md: 10px;
+}
+
+/* Font Scale Modifiers */
+html[data-font-scale="90"]  { --font-scale: 0.90; }
+html[data-font-scale="100"] { --font-scale: 1.00; }
+html[data-font-scale="115"] { --font-scale: 1.15; }
+html[data-font-scale="130"] { --font-scale: 1.30; }
+html[data-font-scale="145"] { --font-scale: 1.45; }
+
+/* Accessible High-Contrast Theme */
+html[data-mode="accessible"] {
+  --bg-chassis: #000000;
+  --bg-topbar: #000000;
+  --bg-canvas: #000000;
+  --bg-surface: #0a0a0a;
+  --bg-surface-elevated: #141414;
+  --border-subtle: #ffffff;
+  --border-strong: #ffeb3b;
+  --text-primary: #ffffff;
+  --text-secondary: #ffeb3b;
+  --accent-primary: #00e5ff;
+  --accent-ok: #00ff66;
+  --accent-warn: #ffeb3b;
+  --accent-danger: #ff3b30;
+  --focus-ring: #ffeb3b;
+  --cell-gap: 12px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  background: var(--bg-chassis);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--base-size);
+  line-height: 1.35;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Skip link for keyboard operators */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  background: var(--accent-warn);
+  color: #000000;
+  font-weight: 700;
+  padding: 0.6rem 1rem;
+  z-index: 9999;
+}
+.skip-link:focus {
+  left: 8px;
+  top: 8px;
+}
+
+/* Keyboard Focus Ring */
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+html[data-mode="accessible"] :focus-visible {
+  outline: 4px solid #ffeb3b;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px #000000;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Main Shell Layout */
+.hmi-shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg-chassis);
+}
+
+/* ==========================================================================
+   Top Industrial Status Bar
+   ========================================================================== */
+.hmi-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--bg-topbar);
+  border-bottom: 2px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 200px;
+}
+
+.brand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: #1e3a8a;
+  border: 2px solid #60a5fa;
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+html[data-mode="accessible"] .brand-badge {
+  background: #000000;
+  border: 3px solid #ffeb3b;
+  color: #ffeb3b;
+}
+
+.brand-titles {
+  display: flex;
+  flex-direction: column;
+}
+
+.project-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+}
+
+.page-subtitle {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.topbar-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+}
+.status-chip[data-state="online"] {
+  border-color: #16a34a;
+  color: #86efac;
+  background: rgba(21, 128, 61, 0.25);
+}
+.status-chip[data-state="offline"] {
+  border-color: #dc2626;
+  color: #fecaca;
+  background: rgba(185, 28, 28, 0.35);
+}
+html[data-mode="accessible"] .status-chip[data-state="online"] {
+  background: #000000;
+  border: 2px solid #00ff66;
+  color: #00ff66;
+}
+html[data-mode="accessible"] .status-chip[data-state="offline"] {
+  background: #000000;
+  border: 2px solid #ff3b30;
+  color: #ff3b30;
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.status-chip[data-state="online"] .status-dot {
+  background: var(--accent-ok);
+  box-shadow: 0 0 8px var(--accent-ok);
+}
+.status-chip[data-state="offline"] .status-dot {
+  background: var(--accent-danger);
+}
+
+.meta-pill {
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+.clock-pill {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.toolbar-btn:hover {
+  background: var(--bg-surface-elevated);
+  border-color: var(--accent-primary);
+}
+.toolbar-btn[aria-pressed="true"] {
+  background: #ffeb3b;
+  color: #000000;
+  border-color: #ffeb3b;
+  font-weight: 800;
+}
+.toolbar-btn.icon-only {
+  padding: 6px 9px;
+  min-width: 34px;
+  justify-content: center;
+}
+
+.font-scale-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+.font-scale-group .toolbar-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 7px;
+}
+.font-scale-group .toolbar-btn:hover {
+  background: var(--bg-surface-elevated);
+}
+.font-scale-value {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  min-width: 38px;
+  text-align: center;
+}
+
+.alarm-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #dc2626;
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+/* ==========================================================================
+   Main HMI Stage & PanelMate Grid Canvas
+   ========================================================================== */
+.hmi-stage-wrap {
+  position: relative;
+  padding: 12px 14px;
+  overflow: auto;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  background: var(--bg-chassis);
+}
+html[data-mode="accessible"] .hmi-stage-wrap {
+  background: #000000;
+}
+
+.hmi-canvas {
+  position: relative;
+  width: 100%;
+  max-width: 1680px;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-canvas);
+  border: 3px solid #050a14;
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 2px #263147,
+    inset 0 2px 14px rgba(0, 0, 0, 0.5),
+    0 6px 24px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  padding: 12px;
+}
+html[data-mode="accessible"] .hmi-canvas {
+  border: 3px solid #ffffff;
+  box-shadow: none;
+}
+
+.hmi-primitives-layer {
+  position: absolute;
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.hmi-grid-layer {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--grid-cols, 12), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--grid-rows, 8), minmax(0, 1fr));
+  gap: var(--cell-gap);
+  width: 100%;
+  height: 100%;
+}
+
+/* ==========================================================================
+   PanelMate Template Widgets
+   ========================================================================== */
+.pm-widget {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: var(--radius-md);
+  border: 2px solid rgba(216, 229, 247, 0.35);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  overflow: hidden;
+  padding: 8px 10px;
+  min-width: 0;
+  min-height: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+/* Iconic PanelMate Power Series white selection frame */
+html[data-mode="classic"] .pm-widget.pm-selected,
+html[data-mode="classic"] .pm-widget:focus-within {
+  box-shadow: 0 0 0 2px #081b4d, 0 0 0 4px #ffffff;
+}
+
+html[data-mode="accessible"] .pm-widget {
+  border: 3px solid #ffffff;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+.pm-widget-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.94;
+}
+
+.pm-tag-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+html[data-mode="accessible"] .pm-tag-badge {
+  opacity: 1;
+  color: #ffeb3b;
+}
+
+/* Blink animation for active fault states */
+@keyframes pm-blink {
+  0%, 49% { filter: brightness(1); }
+  50%, 100% { filter: brightness(0.65); }
+}
+.pm-blink {
+  animation: pm-blink 0.9s steps(2, start) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-blink {
+    animation: none;
+    border-style: dashed;
+    border-width: 3px;
+  }
+}
+
+/* ---------- 1. Alarm Banner ---------- */
+.pm-alarm-banner {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 0;
+  background: #103582;
+  border: 2px solid #d8e5f7;
+}
+.pm-alarm-banner.has-alarms {
+  background: #991b1b;
+  border-color: #ffffff;
+  color: #ffffff;
+}
+html[data-mode="accessible"] .pm-alarm-banner {
+  background: #000000;
+  border: 3px solid #ffffff;
+}
+html[data-mode="accessible"] .pm-alarm-banner.has-alarms {
+  background: #000000;
+  border: 3px solid #ff3b30;
+  color: #ffffff;
+}
+
+.alarm-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.alarm-pill-label {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
+}
+.pm-alarm-banner.has-alarms .alarm-pill-label {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #ffffff;
+}
+
+.alarm-ticker {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alarm-ack-btn {
+  padding: 5px 14px;
+  border-radius: 0;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #2b0606;
+  border-bottom: 2px solid #2b0606;
+  background: #b91c1c;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.alarm-ack-btn:hover {
+  background: #dc2626;
+}
+html[data-mode="accessible"] .alarm-ack-btn {
+  background: #ffeb3b;
+  color: #000000;
+  border: 3px solid #ffffff;
+}
+
+/* ---------- 2. Indicator ---------- */
+.pm-indicator {
+  justify-content: space-between;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.pm-indicator-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+}
+.pm-led {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.25);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+}
+.pm-indicator-label {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+}
+.pm-a11y-cue {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border: 2px solid currentColor;
+  border-radius: 3px;
+}
+html[data-mode="accessible"] .pm-a11y-cue {
+  display: inline-block;
+}
+
+/* ---------- 3. Numeric Readout (Single, PanelMate Dual & Stacked Styles) ---------- */
+.pm-readout {
+  justify-content: space-between;
+}
+.pm-readout-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  background: rgba(4, 15, 42, 0.55);
+  border: 1px solid rgba(216, 229, 247, 0.25);
+}
+html[data-mode="accessible"] .pm-readout-main {
+  background: #000000;
+  border: 2px solid #ffffff;
+}
+.pm-readout-value {
+  font-family: var(--font-mono);
+  font-size: 1.9rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.pm-readout-units {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  opacity: 0.85;
+}
+.pm-readout-status {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* Authentic PanelMate Power Series Dual-Row Parameter Card (Photo Match!) */
+.pm-readout.pm-style-dual {
+  padding: 0;
+  border-radius: 11px;
+  border: none;
+  background: var(--pm-turquoise);
+  color: var(--pm-ink-dark);
+}
+html[data-mode="accessible"] .pm-readout.pm-style-dual {
+  border-radius: 4px;
+  border: 3px solid #ffffff;
+  background: #000000;
+  color: #ffffff;
+}
+
+.pm-dual-cap {
+  background: var(--pm-royal);
+  color: #eef6ff;
+  text-align: center;
+  padding: 6px 6px 5px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: pre-line;
+}
+html[data-mode="accessible"] .pm-dual-cap {
+  background: #000000;
+  color: #ffeb3b;
+  border-bottom: 2px solid #ffffff;
+}
+
+.pm-dual-rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4px 6px 6px;
+  gap: 4px;
+}
+
+.pm-dual-row {
+  appearance: none;
+  border: none;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 3px 6px 4px;
+  background: transparent;
+  color: var(--pm-ink-dark);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+}
+.pm-dual-row:hover {
+  filter: brightness(0.95);
+}
+.pm-dual-row.secondary {
+  background: var(--pm-inset-gray);
+}
+html[data-mode="accessible"] .pm-dual-row {
+  background: #0a0a0a;
+  color: #ffffff;
+  border: 2px solid #00e5ff;
+}
+html[data-mode="accessible"] .pm-dual-row.secondary {
+  background: #141414;
+  color: #ffeb3b;
+  border: 2px solid #ffeb3b;
+}
+
+.pm-dual-row-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+.pm-dual-row-valwrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+.pm-entry-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: var(--pm-ink-dark);
+}
+html[data-mode="accessible"] .pm-entry-arrow {
+  color: #ffeb3b;
+}
+.pm-dual-row-val {
+  margin-left: auto;
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+/* Authentic PanelMate Stacked Box Parameter Card ("LENGHT TIP CORRECTION" Style) */
+.pm-readout.pm-style-stacked {
+  padding: 4px 6px 6px;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  gap: 5px;
+}
+html[data-mode="accessible"] .pm-readout.pm-style-stacked {
+  background: #000000;
+  border: 3px solid #ffffff;
+  border-radius: 4px;
+}
+
+.pm-stacked-title {
+  color: #d6e6ff;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: pre-line;
+}
+html[data-mode="accessible"] .pm-stacked-title {
+  color: #ffeb3b;
+}
+
+.pm-stacked-box {
+  appearance: none;
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4px 7px;
+  background: var(--pm-turquoise);
+  border: 2px solid #e6eefc;
+  color: var(--pm-ink-dark);
+  font-family: var(--font-mono);
+  cursor: pointer;
+  text-align: left;
+}
+.pm-stacked-box.secondary {
+  background: linear-gradient(90deg, var(--pm-inset-gray) 0%, var(--pm-inset-gray) 66%, var(--pm-turquoise) 66%);
+}
+html[data-mode="accessible"] .pm-stacked-box,
+html[data-mode="accessible"] .pm-stacked-box.secondary {
+  background: #0a0a0a;
+  color: #ffffff;
+  border: 2px solid #00e5ff;
+}
+
+.pm-stacked-box-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.06em;
+}
+.pm-stacked-box-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pm-stacked-arrow-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: #ffffff;
+  border: 1px solid #071426;
+  color: #071426;
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+html[data-mode="accessible"] .pm-stacked-arrow-badge {
+  background: #ffeb3b;
+  color: #000000;
+}
+.pm-stacked-box-val {
+  font-size: 1.2rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 4. SVG Bargraph ---------- */
+.pm-bargraph {
+  gap: 6px;
+}
+.pm-bargraph-svg-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+.pm-bargraph-svg-wrap.horizontal {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+.pm-bargraph-svg-wrap.horizontal .pm-bargraph-svg {
+  height: 36px;
+}
+.pm-bargraph-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  padding: 0 2px;
+}
+.pm-bargraph-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.pm-bargraph-footer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+}
+.pm-bargraph-val {
+  font-size: 1.2rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.pm-bargraph-state {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- 5. Control Pushbutton (Authentic PanelMate 3D Sharp Bevel!) ---------- */
+.pm-control-btn {
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+  padding: 8px 8px;
+  border-radius: 0;
+  border-top: 3px solid #eef5ff;
+  border-left: 3px solid #eef5ff;
+  border-right: 3px solid #040d21;
+  border-bottom: 3px solid #040d21;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: filter 0.08s ease;
+  font-family: var(--font-mono);
+}
+.pm-control-btn:hover {
+  filter: brightness(1.08);
+}
+.pm-control-btn:active,
+.pm-control-btn.is-pressed {
+  border-top: 3px solid #040d21;
+  border-left: 3px solid #040d21;
+  border-right: 3px solid #eef5ff;
+  border-bottom: 3px solid #eef5ff;
+  filter: brightness(0.95);
+}
+.pm-control-btn.is-holding {
+  outline: 3px solid #facc15;
+  outline-offset: -4px;
+}
+
+/* Compact clean PanelMate button mode (like RESET BUMPS / UPPER BREAKER) */
+.pm-control-btn.pm-btn-classic-clean {
+  justify-content: center;
+}
+.pm-control-btn.pm-btn-classic-clean .pm-btn-action-type,
+.pm-control-btn.pm-btn-classic-clean .pm-btn-footer {
+  display: none;
+}
+html[data-mode="accessible"] .pm-control-btn.pm-btn-classic-clean .pm-btn-action-type,
+html[data-mode="accessible"] .pm-control-btn.pm-btn-classic-clean .pm-btn-footer {
+  display: inline-block;
+}
+html[data-mode="accessible"] .pm-control-btn.pm-btn-classic-clean {
+  justify-content: space-between;
+}
+
+html[data-mode="accessible"] .pm-control-btn {
+  border: 3px solid #00e5ff;
+  border-radius: 4px;
+  box-shadow: none;
+}
+html[data-mode="accessible"] .pm-control-btn.is-holding {
+  border-color: #ffeb3b;
+  outline: 4px solid #ffeb3b;
+}
+
+.pm-btn-action-type {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  text-transform: uppercase;
+}
+.pm-btn-label {
+  font-size: 1.02rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.18;
+  padding: 2px;
+  white-space: pre-line;
+}
+.pm-btn-footer {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  opacity: 0.85;
+}
+
+/* ==========================================================================
+   PanelMate Numeric Entry Modal
+   ========================================================================== */
+.keypad-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  background: rgba(4, 10, 26, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.keypad-card {
+  width: min(380px, 94vw);
+  background: #081b4d;
+  border: 3px solid #eef5ff;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
+}
+html[data-mode="accessible"] .keypad-card {
+  background: #000000;
+  border: 4px solid #ffeb3b;
+}
+.keypad-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: #145ad8;
+  border-bottom: 2px solid #eef5ff;
+}
+html[data-mode="accessible"] .keypad-header {
+  background: #000000;
+  border-bottom: 2px solid #ffeb3b;
+}
+.keypad-header h2 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  color: #ffffff;
+}
+.keypad-tag {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: #d8e5f7;
+}
+.keypad-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.keypad-sublabel {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #0ed1b2;
+  letter-spacing: 0.05em;
+}
+.keypad-input {
+  width: 100%;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 1.5rem;
+  font-weight: 800;
+  text-align: right;
+  background: #ced8e1;
+  color: #071426;
+  border: 2px solid #ffffff;
+}
+html[data-mode="accessible"] .keypad-input {
+  background: #000000;
+  color: #ffeb3b;
+  border: 3px solid #00e5ff;
+}
+.keypad-bumps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.keypad-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 0 14px 14px;
+}
+.pm-bevel-btn {
+  padding: 10px 8px;
+  border-radius: 0;
+  border-top: 2px solid #eef5ff;
+  border-left: 2px solid #eef5ff;
+  border-right: 2px solid #040d21;
+  border-bottom: 2px solid #040d21;
+  background: #3b6ea5;
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pm-bevel-btn.primary {
+  background: #145ad8;
+}
+.pm-bevel-btn.secondary {
+  background: #334155;
+}
+html[data-mode="accessible"] .pm-bevel-btn {
+  border: 3px solid #00e5ff;
+  background: #0a0a0a;
+  color: #ffffff;
+}
+html[data-mode="accessible"] .pm-bevel-btn.primary {
+  border-color: #ffeb3b;
+  color: #ffeb3b;
+}
+
+/* ==========================================================================
+   Bottom Page Softkey Navigation Bar
+   ========================================================================== */
+.hmi-pagebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--bg-topbar);
+  border-top: 2px solid var(--border-subtle);
+}
+
+.page-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.page-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.page-tab-btn:hover {
+  border-color: var(--accent-primary);
+  background: var(--bg-surface-elevated);
+}
+.page-tab-btn.active {
+  background: #0369a1;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+html[data-mode="accessible"] .page-tab-btn.active {
+  background: #ffeb3b;
+  border-color: #ffffff;
+  color: #000000;
+}
+.page-num-key {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.35);
+}
+html[data-mode="accessible"] .page-tab-btn.active .page-num-key {
+  background: #000000;
+  color: #ffeb3b;
+}
+
+.keyboard-hints {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+.keyboard-hints kbd {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  padding: 2px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+   Diagnostics & Local Audit Log Drawer
+   ========================================================================== */
+.diag-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  width: min(520px, 94vw);
+  background: var(--bg-topbar);
+  border-left: 2px solid var(--border-strong);
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.65);
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+}
+html[data-mode="accessible"] .diag-drawer {
+  border-left: 4px solid #ffeb3b;
+}
+
+.diag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.diag-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.diag-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-chassis);
+}
+.diag-tab {
+  flex: 1;
+  padding: 9px 8px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.diag-tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent-primary);
+  background: var(--bg-surface);
+}
+html[data-mode="accessible"] .diag-tab.active {
+  color: #000000;
+  background: #ffeb3b;
+  border-bottom-color: #ffffff;
+}
+
+.diag-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.action-sm-btn {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-primary);
+  background: #0369a1;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.action-sm-btn.secondary {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.log-table-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.log-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 0.8rem;
+}
+.log-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.log-row-sub {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+.log-empty {
+  padding: 20px;
+  text-align: center;
+  color: var(--text-secondary);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.sim-note {
+  margin-top: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+.sim-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sim-btn {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 2px solid transparent;
+  font-weight: 700;
+  font-size: 0.82rem;
+  color: #ffffff;
+  cursor: pointer;
+}
+.sim-btn.danger  { background: #b91c1c; border-color: #f87171; }
+.sim-btn.success { background: #15803d; border-color: #4ade80; }
+.sim-btn.warn    { background: #b45309; border-color: #fbbf24; }
+.sim-btn.neutral { background: #334155; border-color: #94a3b8; }
+.sim-btn.full-span { grid-column: 1 / -1; }
+
+/* ==========================================================================
+   Full-Screen "PLC / SERVER DISCONNECTED" Overlay
+   ========================================================================== */
+.disconnect-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(10, 0, 0, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.disconnect-card {
+  width: min(740px, 96vw);
+  background: #180808;
+  border: 4px solid #ef4444;
+  border-radius: 8px;
+  box-shadow: 0 0 60px rgba(239, 68, 68, 0.5);
+  overflow: hidden;
+  text-align: center;
+}
+
+.hazard-stripe {
+  height: 18px;
+  background: repeating-linear-gradient(
+    -45deg,
+    #facc15,
+    #facc15 16px,
+    #111111 16px,
+    #111111 32px
+  );
+}
+
+.disconnect-content {
+  padding: 28px 28px 32px;
+}
+
+.disconnect-icon {
+  font-size: 3.4rem;
+  color: #facc15;
+  line-height: 1;
+  margin-bottom: 10px;
+}
+
+.disconnect-card h2 {
+  margin: 0 0 12px;
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+}
+
+.disconnect-detail {
+  margin: 0 auto 18px;
+  max-width: 560px;
+  font-size: 1.02rem;
+  color: #fecaca;
+}
+
+.disconnect-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid #991b1b;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: #fef08a;
+  margin-bottom: 18px;
+}
+
+.reconnect-btn {
+  padding: 11px 22px;
+  border-radius: var(--radius-sm);
+  border: 2px solid #ffffff;
+  background: #15803d;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.reconnect-btn:hover {
+  background: #16a34a;
+}
+
+/* ==========================================================================
+   Toast Notifications
+   ========================================================================== */
+.toast-region {
+  position: fixed;
+  bottom: 64px;
+  right: 18px;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast-msg {
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  background: #1e293b;
+  border: 2px solid #38bdf8;
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+.toast-msg.warn {
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+/* Responsive adjustments for smaller shop-floor panels (e.g. 1024x768) */
+@media (max-width: 960px) {
+  .keyboard-hints {
+    display: none;
+  }
+  .pm-readout-value {
+    font-size: 1.45rem;
+  }
+  .hmi-grid-layer {
+    grid-template-rows: repeat(var(--grid-rows, 8), minmax(48px, 1fr));
+  }
+}
