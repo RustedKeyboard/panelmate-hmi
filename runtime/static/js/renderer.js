@@ -47,9 +47,11 @@ function inferStatusCue(label = "", blink = false) {
 }
 
 export class PageRenderer {
-  constructor({ gridEl, svgEl, onDiscreteAction, onMomentaryPress, onMomentaryRelease, onAckAlarm, onEditValue }) {
+  constructor({ canvasEl, gridEl, svgEl, overlaySvgEl, onDiscreteAction, onMomentaryPress, onMomentaryRelease, onAckAlarm, onEditValue }) {
+    this.canvasEl = canvasEl || gridEl?.parentElement || null;
     this.gridEl = gridEl;
     this.svgEl = svgEl;
+    this.overlaySvgEl = overlaySvgEl || null;
     this.onDiscreteAction = onDiscreteAction;
     this.onMomentaryPress = onMomentaryPress;
     this.onMomentaryRelease = onMomentaryRelease;
@@ -58,37 +60,180 @@ export class PageRenderer {
 
     this.currentPage = null;
     this.selectedTemplateId = null;
+    this.selectedRow = null; // "primary" | "secondary" | null
+    this.controlPanelEl = null;
     this.widgetRefs = new Map(); // templateId -> { tpl, root, refs }
   }
 
-  setSelectedTemplate(templateId) {
+  setSelectedTemplate(templateId, row = null) {
     this.selectedTemplateId = templateId;
+    this.selectedRow = row;
     for (const [id, entry] of this.widgetRefs.entries()) {
-      entry.root.classList.toggle("pm-selected", id === templateId);
+      const isSel = id === templateId;
+      entry.root.classList.toggle("pm-selected", isSel);
+      if (entry.refs?.row1) {
+        entry.refs.row1.classList.toggle("pm-row-active", isSel && row === "primary");
+      }
+      if (entry.refs?.row2) {
+        entry.refs.row2.classList.toggle("pm-row-active", isSel && row === "secondary");
+      }
+    }
+    this._updateControlPanel();
+  }
+
+  _updateControlPanel() {
+    if (!this.controlPanelEl) return;
+    this.controlPanelEl.innerHTML = "";
+
+    const entry = this.selectedTemplateId ? this.widgetRefs.get(this.selectedTemplateId) : null;
+    const tpl = entry?.tpl;
+    const controls = tpl?.options?.controls || [];
+
+    if (!tpl || controls.length === 0) {
+      const hint = document.createElement("div");
+      hint.className = "pm-ctrl-empty-hint";
+      hint.textContent = "SELECT A\nCOMPONENT\nTO ADJUST";
+      this.controlPanelEl.appendChild(hint);
+      for (let s = 1; s <= 5; s++) {
+        const slot = document.createElement("div");
+        slot.className = "pm-ctrl-slot empty";
+        this.controlPanelEl.appendChild(slot);
+      }
+      return;
+    }
+
+    const bySlot = new Map();
+    for (const cd of controls) {
+      bySlot.set(Number(cd.slot), cd);
+    }
+
+    for (let s = 1; s <= 5; s++) {
+      const cd = bySlot.get(s);
+      if (!cd) {
+        const empty = document.createElement("div");
+        empty.className = "pm-ctrl-slot empty";
+        this.controlPanelEl.appendChild(empty);
+        continue;
+      }
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pm-ctrl-slot pm-ctrl-key";
+      const isPrimaryKey = s === 1 || s === 2;
+      const isSecondaryKey = s === 3 || s === 4;
+      if (
+        (this.selectedRow === "primary" && isPrimaryKey) ||
+        (this.selectedRow === "secondary" && isSecondaryKey)
+      ) {
+        btn.classList.add("pm-ctrl-highlighted");
+      }
+
+      btn.style.backgroundColor = cd.bg || "#145ad8";
+      btn.style.color = cd.fg || "#ffffff";
+      btn.textContent = cd.label || `CONTROL ${s}`;
+      btn.setAttribute("aria-label", `${(tpl.name || "").replace(/\n/g, " ")} — ${(cd.label || "").replace(/\n/g, " ")} (${cd.address})`);
+      btn.dataset.controlSlot = String(s);
+      btn.dataset.controlAddress = cd.address || "";
+
+      const ctrlId = `${tpl.id}_ctrl_${s}`;
+      let active = false;
+      const press = (ev) => {
+        if (ev) ev.preventDefault();
+        if (active) return;
+        active = true;
+        btn.classList.add("is-pressed");
+        if (this.onMomentaryPress && cd.address) {
+          this.onMomentaryPress(ctrlId, cd.address, { template: tpl, control: cd, slot: s });
+        }
+      };
+      const release = () => {
+        if (!active) return;
+        active = false;
+        btn.classList.remove("is-pressed");
+        if (this.onMomentaryRelease) {
+          this.onMomentaryRelease(ctrlId);
+        }
+      };
+
+      btn.addEventListener("pointerdown", press);
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointercancel", release);
+      btn.addEventListener("pointerleave", release);
+      btn.addEventListener("keydown", (ev) => {
+        if ((ev.key === " " || ev.key === "Enter") && !ev.repeat) {
+          press(ev);
+        }
+      });
+      btn.addEventListener("keyup", (ev) => {
+        if (ev.key === " " || ev.key === "Enter") {
+          release();
+        }
+      });
+
+      this.controlPanelEl.appendChild(btn);
     }
   }
 
   renderPage(page) {
     this.currentPage = page;
     this.widgetRefs.clear();
+    this.controlPanelEl = null;
 
+    const isPixel = page.layout_mode === "pixel";
+    const cw = page.canvas_width || 640;
+    const ch = page.canvas_height || 464;
     const cols = page.grid_cols || 12;
     const rows = page.grid_rows || 8;
-    this.gridEl.style.setProperty("--grid-cols", String(cols));
-    this.gridEl.style.setProperty("--grid-rows", String(rows));
 
-    this._renderPrimitives(page.primitives || [], cols, rows);
+    if (this.canvasEl) {
+      this.canvasEl.classList.toggle("pixel-mode", isPixel);
+      if (isPixel) {
+        this.canvasEl.style.setProperty("--canvas-w", String(cw));
+        this.canvasEl.style.setProperty("--canvas-h", String(ch));
+        this.canvasEl.style.background = page.background_color || "#081b4d";
+      } else {
+        this.canvasEl.style.removeProperty("--canvas-w");
+        this.canvasEl.style.removeProperty("--canvas-h");
+        this.canvasEl.style.removeProperty("background");
+      }
+    }
+
+    if (isPixel) {
+      this._renderPixelPrimitives(page.primitives || [], cw, ch, page.templates || [], page.background_color || "#081b4d");
+    } else {
+      if (this.overlaySvgEl) this.overlaySvgEl.innerHTML = "";
+      this.gridEl.style.setProperty("--grid-cols", String(cols));
+      this.gridEl.style.setProperty("--grid-rows", String(rows));
+      this._renderPrimitives(page.primitives || [], cols, rows);
+    }
 
     this.gridEl.innerHTML = "";
     let defaultSelected = null;
+    let hasControlDefs = false;
     for (const tpl of page.templates || []) {
+      if (tpl.options?.controls && tpl.options.controls.length > 0) {
+        hasControlDefs = true;
+      }
       const built = this._buildTemplate(tpl);
       if (!built) continue;
       const { root, refs } = built;
 
-      // 1-indexed CSS grid coordinates matching PanelMate cell positions
-      root.style.gridColumn = `${tpl.x + 1} / span ${tpl.w}`;
-      root.style.gridRow = `${tpl.y + 1} / span ${tpl.h}`;
+      if (isPixel) {
+        root.classList.add("pixel-widget");
+        if (tpl.options?.visibility_text) {
+          root.classList.add("pixel-vtxt");
+        }
+        root.style.left = `${(tpl.x / cw) * 100}%`;
+        root.style.top = `${(tpl.y / ch) * 100}%`;
+        root.style.width = `${(tpl.w / cw) * 100}%`;
+        root.style.height = `${(tpl.h / ch) * 100}%`;
+        if (tpl.z_index) root.style.zIndex = String(tpl.z_index);
+      } else {
+        // 1-indexed CSS grid coordinates matching PanelMate cell positions
+        root.style.gridColumn = `${tpl.x + 1} / span ${tpl.w}`;
+        root.style.gridRow = `${tpl.y + 1} / span ${tpl.h}`;
+      }
+
       root.dataset.templateId = tpl.id;
       root.dataset.templateType = tpl.type;
       if (tpl.options?.selected) {
@@ -98,7 +243,123 @@ export class PageRenderer {
       this.gridEl.appendChild(root);
       this.widgetRefs.set(tpl.id, { tpl, root, refs });
     }
+
+    if (isPixel && hasControlDefs) {
+      const panel = document.createElement("aside");
+      panel.className = "pm-control-panel";
+      panel.setAttribute("role", "region");
+      panel.setAttribute("aria-label", "PanelMate Control Softkeys");
+      this.gridEl.appendChild(panel);
+      this.controlPanelEl = panel;
+    }
+
     this.setSelectedTemplate(defaultSelected);
+  }
+
+  _renderPixelPrimitives(primitives, cw, ch, templates = [], pageBg = "#081b4d") {
+    this.svgEl.innerHTML = "";
+    this.svgEl.setAttribute("viewBox", `0 0 ${cw} ${ch}`);
+    if (this.overlaySvgEl) {
+      this.overlaySvgEl.innerHTML = "";
+      this.overlaySvgEl.setAttribute("viewBox", `0 0 ${cw} ${ch}`);
+    }
+
+    const isInsideTemplate = (px, py) =>
+      templates.some(
+        (t) =>
+          (t.type === "control_button" || t.options?.style === "panelmate_dual") &&
+          px >= t.x - 1 &&
+          px <= t.x + t.w + 1 &&
+          py >= t.y - 1 &&
+          py <= t.y + t.h + 1
+      );
+
+    const isOccludedByHigherTemplate = (prim) =>
+      prim.z_index > 0 &&
+      templates.some(
+        (t) =>
+          t.z_index > prim.z_index &&
+          !t.options?.visibility_text &&
+          (t.type === "control_button" || t.type === "readout") &&
+          prim.x >= t.x &&
+          prim.x <= t.x + t.w &&
+          prim.y >= t.y &&
+          prim.y <= t.y + t.h
+      );
+
+    for (const prim of primitives) {
+      if (prim.type === "rect") {
+        const attrs = {
+          x: prim.x,
+          y: prim.y,
+          width: prim.w,
+          height: prim.h,
+          fill: prim.fill || "none",
+          stroke: prim.stroke || "none",
+          "stroke-width": prim.stroke_width || 1,
+        };
+        if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
+        this.svgEl.appendChild(createSvgEl("rect", attrs));
+      } else if (prim.type === "line") {
+        const attrs = {
+          x1: prim.x1,
+          y1: prim.y1,
+          x2: prim.x2,
+          y2: prim.y2,
+          stroke: prim.stroke || "#475569",
+          "stroke-width": prim.stroke_width || 1,
+        };
+        if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
+        this.svgEl.appendChild(createSvgEl("line", attrs));
+      } else if (prim.type === "text") {
+        if (isOccludedByHigherTemplate(prim)) continue;
+        const targetSvg = this.overlaySvgEl || this.svgEl;
+        const lines = String(prim.text || "").split("\n");
+        const rawFs = prim.font_size || 11;
+        const fs = Math.max(8, Number((rawFs * 0.80).toFixed(1)));
+        const lineH = Number((fs * 1.12).toFixed(1));
+
+        // Draw opaque PanelMate text background box when not sitting over a button/readout template
+        if (
+          prim.bg_color &&
+          prim.bg_color !== "none" &&
+          prim.bg_color !== "transparent" &&
+          prim.bg_color.toLowerCase() !== pageBg.toLowerCase() &&
+          !isInsideTemplate(prim.x + 2, prim.y + 4)
+        ) {
+          const maxLen = Math.max(...lines.map((l) => l.length), 1);
+          const estW = Math.ceil(maxLen * fs * 0.62) + 4;
+          const estH = Math.ceil(lines.length * lineH) + 2;
+          targetSvg.appendChild(
+            createSvgEl("rect", {
+              x: Math.max(0, prim.x - 2),
+              y: Math.max(0, prim.y - 1),
+              width: estW,
+              height: estH,
+              fill: prim.bg_color,
+            })
+          );
+        }
+
+        const textEl = createSvgEl("text", {
+          x: prim.x,
+          y: Number((prim.y + fs * 0.94).toFixed(1)),
+          fill: prim.color || "#f1f5f9",
+          "font-size": fs,
+          "font-weight": prim.bold ? "700" : "600",
+          "font-family": "var(--font-mono)",
+        });
+        lines.forEach((ln, i) => {
+          const tspan = createSvgEl("tspan", {
+            x: prim.x,
+            dy: i === 0 ? 0 : lineH,
+          });
+          tspan.textContent = ln;
+          textEl.appendChild(tspan);
+        });
+        targetSvg.appendChild(textEl);
+      }
+    }
   }
 
   _renderPrimitives(primitives, cols, rows) {
@@ -235,6 +496,15 @@ export class PageRenderer {
     cue.textContent = "[IDLE]";
 
     root.append(header, body, cue);
+
+    if (Array.isArray(tpl.options?.controls) && tpl.options.controls.length > 0) {
+      root.style.cursor = "pointer";
+      root.classList.add("pm-selectable-indicator");
+      root.addEventListener("click", () => {
+        this.setSelectedTemplate(tpl.id, "primary");
+      });
+    }
+
     return { root, refs: { led, label, cue } };
   }
 
@@ -285,7 +555,30 @@ export class PageRenderer {
     statusEl.textContent = tpl.name.toUpperCase();
 
     root.append(header, main, statusEl);
-    return { root, refs: { style: "standard", valEl, unitEl, statusEl } };
+
+    const decimals = Number(opts.decimals ?? 0);
+    const refs = { style: "standard", valEl, unitEl, statusEl, lastVal: 0 };
+    if (opts.editable) {
+      const writeAddr = opts.write_address || tpl.value_expression || (tpl.tags || [])[0] || "";
+      if (writeAddr) {
+        root.style.cursor = "pointer";
+        root.addEventListener("click", () => {
+          this.setSelectedTemplate(tpl.id);
+          if (this.onEditValue) {
+            this.onEditValue({
+              templateId: tpl.id,
+              title: tpl.name || writeAddr,
+              sublabel: "",
+              address: writeAddr,
+              currentValue: refs.lastVal,
+              decimals,
+            });
+          }
+        });
+      }
+    }
+
+    return { root, refs };
   }
 
   _buildPanelMateDualReadout(tpl, opts) {
@@ -345,17 +638,33 @@ export class PageRenderer {
     row2.append(r2Label, r2Wrap);
 
     const decimals = Number(opts.decimals ?? 1);
-    const refs = { style: "panelmate_dual", valEl, secValEl, lastVal: 0, lastSecVal: 0, decimals };
+    const hasControls = Array.isArray(opts.controls) && opts.controls.length > 0;
+    const refs = {
+      style: "panelmate_dual",
+      valEl,
+      secValEl,
+      row1,
+      row2,
+      lastVal: 0,
+      lastSecVal: 0,
+      decimals,
+    };
+
+    cap.addEventListener("click", () => {
+      if (hasControls) {
+        this.setSelectedTemplate(tpl.id, opts.hide_primary ? "secondary" : "primary");
+      }
+    });
 
     row1.addEventListener("click", () => {
-      this.setSelectedTemplate(tpl.id);
-      if (this.onEditValue && primaryTag) {
+      this.setSelectedTemplate(tpl.id, "primary");
+      if (!hasControls && this.onEditValue && primaryTag) {
         this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: primaryLabel, address: primaryTag, currentValue: refs.lastVal, decimals });
       }
     });
     row2.addEventListener("click", () => {
-      this.setSelectedTemplate(tpl.id);
-      if (this.onEditValue && secondaryTag) {
+      this.setSelectedTemplate(tpl.id, "secondary");
+      if (!hasControls && this.onEditValue && secondaryTag) {
         this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: secondaryLabel, address: secondaryTag, currentValue: refs.lastSecVal, decimals });
       }
     });
@@ -807,8 +1116,8 @@ export class PageRenderer {
     if (refs.style === "panelmate_dual" || refs.style === "panelmate_stacked") {
       refs.lastVal = val ?? 0;
       refs.lastSecVal = secVal ?? 0;
-      refs.valEl.textContent = formatNumber(val, decimals);
-      refs.secValEl.textContent = formatNumber(secVal, decimals);
+      refs.valEl.textContent = tpl.options?.hide_primary ? "" : formatNumber(val, decimals);
+      refs.secValEl.textContent = tpl.options?.hide_secondary ? "" : formatNumber(secVal, decimals);
       root.classList.toggle("pm-blink", Boolean(st?.blink));
       return;
     }

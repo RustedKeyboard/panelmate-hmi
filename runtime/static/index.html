@@ -70,8 +70,10 @@
       <div class="hmi-canvas" id="hmi-canvas" role="region" aria-label="HMI Operator Screen">
         <!-- Static Background Primitives Layer (SVG) -->
         <svg class="hmi-primitives-layer" id="hmi-primitives-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
-        <!-- Dynamic PanelMate Templates Layer (CSS Grid) -->
+        <!-- Dynamic PanelMate Templates Layer (CSS Grid or Pixel Overlay) -->
         <div class="hmi-grid-layer" id="hmi-grid"></div>
+        <!-- Static Foreground Text Layer (SVG, non-interactive) for Pixel Mode -->
+        <svg class="hmi-overlay-layer" id="hmi-overlay-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
       </div>
     </main>
 

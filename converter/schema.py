@@ -45,8 +45,10 @@ class BackgroundPrimitive(BaseModel):
     stroke_dasharray: str | None = None
     text: str = ""
     color: str = "#e2e8f0"
+    bg_color: str | None = None
     font_size: int = 14
     bold: bool = False
+    z_index: int = 0
 
 
 class StateCondition(BaseModel):
@@ -81,6 +83,7 @@ class TemplateDef(BaseModel):
     y: int = Field(ge=0)
     w: int = Field(ge=1)
     h: int = Field(ge=1)
+    z_index: int = 0
     tags: list[str] = Field(default_factory=list)
     value_expression: str | None = None
     states: list[StateCondition] = Field(default_factory=list)
@@ -102,6 +105,9 @@ class PageDef(BaseModel):
     id: str
     number: int = 1
     title: str
+    layout_mode: Literal["grid", "pixel"] = "grid"
+    canvas_width: int = Field(default=640, ge=100, le=4096)
+    canvas_height: int = Field(default=464, ge=100, le=4096)
     grid_cols: int = Field(default=12, ge=1, le=32)
     grid_rows: int = Field(default=8, ge=1, le=24)
     background_color: str = "#111827"
@@ -133,6 +139,7 @@ class ProjectSchema(BaseModel):
     schema_version: str = "1.0"
     metadata: ProjectMetadata = Field(default_factory=ProjectMetadata)
     messages: dict[str, str] = Field(default_factory=dict)
+    message_styles: dict[str, dict[str, str]] = Field(default_factory=dict)
     alarms: list[AlarmDef] = Field(default_factory=list)
     pages: list[PageDef] = Field(default_factory=list)
 
