@@ -2,7 +2,7 @@
 
 An open-source HMI runtime and configuration converter that turns legacy **PanelMate Power Pro** configurations into a transport-agnostic JSON project and runs them as a fast, accessible, shop-floor-ready HMI.
 
-> **Latest Release:** [**PanelMate Open HMI v0.3**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3) — Standalone Windows x64 `PanelMateHMI.exe` (~2 MB, static `libplctag` + native Edge WebView2) and `SHA256SUMS.txt`. Browse all builds on the [**Releases page**](https://github.com/RustedKeyboard/panelmate-hmi/releases).
+> **Latest Release:** [**PanelMate Open HMI v0.3.1**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.1) — Standalone Windows x64 `PanelMateHMI.exe` (statically linked `libplctag` + static MSVC runtime + native Edge WebView2, zero external DLLs) and `SHA256SUMS.txt`. Browse all builds on the [**Releases page**](https://github.com/RustedKeyboard/panelmate-hmi/releases).
 
 - **Windows 10/11 Single-EXE Runtime (Recommended):** Self-contained native Rust executable (`PanelMateHMI.exe`) with an embedded **Configuration Wizard (`/setup`)**, statically linked **`libplctag`** (plus a pure-Rust native CIP/PCCC fallback) for **ControlLogix `1756-DHRIO` → DH+ → PLC-5 / SLC 500**, native Edge WebView2 windowing (with Edge/Chrome `--app` fallback), optional Supervisor PIN, and a portable `data/` folder right beside the `.exe`.
 - **Python Reference Runtime & Converter:** FastAPI + WebSocket backend with `pycomm3` multi-PLC `1756-DHRIO` routing, OPC-UA (`asyncua`), Linux kiosk deployment (`Cage` + `Chromium`), and build-time CLI conversion.
@@ -13,7 +13,7 @@ Both runtimes share the **same zero-build vanilla HTML5/CSS3/SVG/ES6 HMI fronten
 
 ## Quick Start — Windows Single-EXE (`PanelMateHMI.exe`)
 
-1. Download **`PanelMateHMI.exe`** and **`SHA256SUMS.txt`** from [**Release v0.3**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3) (or build locally on Windows 10/11 with `packaging\build_windows.bat`).
+1. Download **`PanelMateHMI.exe`** and **`SHA256SUMS.txt`** from [**Release v0.3.1**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.1) (or build locally on Windows 10/11 with `packaging\build_windows.bat`).
 2. *(Optional)* Verify the download checksum in PowerShell or Command Prompt:
    ```bat
    certutil -hashfile PanelMateHMI.exe SHA256
@@ -185,7 +185,7 @@ Prerequisites on Windows 10/11 (64-bit):
 packaging\build_windows.bat
 ```
 
-When CMake is available, the script builds `dist\PanelMateHMI.exe` with statically linked **`libplctag`** (`PLCTAG_STATIC=1`) and native **Edge WebView2**. Without CMake, it automatically falls back to the zero-C-dependency pure-Rust CIP/PCCC `1756-DHRIO` driver + Edge WebView2.
+When CMake is available, the script builds `dist\PanelMateHMI.exe` with statically linked **`libplctag`** (`LIBPLCTAG_STATIC=1`) and native **Edge WebView2**. Without CMake, it automatically falls back to the zero-C-dependency pure-Rust CIP/PCCC `1756-DHRIO` driver + Edge WebView2.
 
 ### Linux Release Binary
 
@@ -326,6 +326,7 @@ cargo test
 ## Troubleshooting
 
 - **Windows SmartScreen / Defender warning on first launch:** Release binaries are currently unsigned. Verify `SHA256SUMS.txt`, then click **More info → Run anyway** (or sign `PanelMateHMI.exe` internally with your organization's code-signing certificate).
+- **`plctag.dll was not found` error (v0.3 only):** Release `v0.3` accidentally linked `libplctag` dynamically. Upgrade to **`v0.3.1` or newer**, which statically links both `libplctag` and the MSVC runtime directly into `PanelMateHMI.exe` (verified via PE import inspection and an isolated clean-folder smoke test in CI).
 - **WebView2 Runtime not installed (older Windows 10 builds):** `PanelMateHMI.exe` automatically falls back to launching Microsoft Edge or Google Chrome in `--app` window mode so it still runs without installing anything extra.
 - **DH+ node connection fails on `1756-DHRIO`:** Check whether the processor's rotary-switch node address is **octal (`0..77`)** or decimal (`0..63`) and match `dhplus_nodes_octal` in `/setup` (PanelMate and PLC-5 rotary switches use octal by default). Also double-check the `1756-DHRIO` chassis slot number and Channel A vs. Channel B.
 - **Forgot the Supervisor PIN:** Stop `PanelMateHMI.exe`, open `data/config.json` (or `%LOCALAPPDATA%\PanelMateHMI\config.json`) in a text editor, set `"setup_pin": ""`, save, and relaunch.

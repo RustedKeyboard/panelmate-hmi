@@ -47,37 +47,105 @@ jobs:
       - name: Run Rust tests with static libplctag + WebView2 (Windows x64)
         shell: pwsh
         env:
+          LIBPLCTAG_STATIC: "1"
           PLCTAG_STATIC: "1"
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
-        run: cargo test --manifest-path packaging/windows-release/Cargo.toml --features "libplctag,webview2"
+        run: cargo test --manifest-path packaging/windows-release/Cargo.toml --target x86_64-pc-windows-msvc --features "libplctag,webview2"
 
       - name: Build single-EXE PanelMateHMI.exe (static libplctag + native WebView2)
         shell: pwsh
         env:
+          LIBPLCTAG_STATIC: "1"
           PLCTAG_STATIC: "1"
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
-          cargo build --manifest-path packaging/windows-release/Cargo.toml --release --features "libplctag,webview2"
-          Get-Item packaging/windows-release/target/release/PanelMateHMI.exe | Select-Object Name, Length
-
-      - name: Smoke test PanelMateHMI.exe CLI
-        shell: pwsh
-        run: |
-          $ver = .\packaging\windows-release\target\release\PanelMateHMI.exe --version
-          Write-Host "Version output: $ver"
-          if (-not $ver) { throw "PanelMateHMI.exe --version produced empty output" }
-          .\packaging\windows-release\target\release\PanelMateHMI.exe --help
+          cargo build --manifest-path packaging/windows-release/Cargo.toml --release --target x86_64-pc-windows-msvc --features "libplctag,webview2"
+          $exe = "packaging/windows-release/target/x86_64-pc-windows-msvc/release/PanelMateHMI.exe"
+          $dll = "packaging/windows-release/target/x86_64-pc-windows-msvc/release/plctag.dll"
+          if (Test-Path $dll) { throw "Unexpected plctag.dll found in release output directory: $dll" }
+          Get-Item $exe | Select-Object Name, Length
 
       - name: Stage release files and SHA-256 checksum
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item -Force packaging/windows-release/target/release/PanelMateHMI.exe dist/PanelMateHMI.exe
+          Copy-Item -Force packaging/windows-release/target/x86_64-pc-windows-msvc/release/PanelMateHMI.exe dist/PanelMateHMI.exe
           $hash = (Get-FileHash -Algorithm SHA256 dist/PanelMateHMI.exe).Hash.ToLowerInvariant()
           Set-Content -Path dist/SHA256SUMS.txt -Value "$hash  PanelMateHMI.exe" -Encoding ascii
           Get-Content dist/SHA256SUMS.txt
+
+      - name: Verify zero external DLL dependencies (PE import check)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $dumpbin = & $vswhere -latest -products * -find "VC\Tools\MSVC\**\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin -or -not (Test-Path $dumpbin)) { throw "dumpbin.exe not found via vswhere" }
+          Write-Host "Using dumpbin: $dumpbin"
+          $output = & $dumpbin /dependents dist\PanelMateHMI.exe
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin exited with code $LASTEXITCODE" }
+          $output | ForEach-Object { Write-Host $_ }
+          $dlls = @()
+          $inSection = $false
+          foreach ($line in $output) {
+            if ($line -match 'Image has the following (delay load )?dependencies:') {
+              $inSection = $true
+              continue
+            }
+            if ($inSection -and $line -match '^\s+Summary\s*$') {
+              $inSection = $false
+              continue
+            }
+            if ($inSection -and $line -match '^\s+([A-Za-z0-9._-]+\.dll)\s*$') {
+              $dlls += $Matches[1]
+            }
+          }
+          if ($dlls.Count -eq 0) { throw "No DLL dependencies parsed from dumpbin output" }
+          $forbidden = '^(plctag|webview2loader|vcruntime|msvcp|msvcr|concrt|libgcc|libstdc|libwinpthread)'
+          $bad = @()
+          foreach ($d in $dlls) {
+            $lower = $d.ToLowerInvariant()
+            if ($lower -match $forbidden) {
+              $bad += "$d (forbidden non-system/runtime DLL)"
+              continue
+            }
+            if ($lower.StartsWith("api-ms-win-") -or $lower.StartsWith("ext-ms-win-")) {
+              continue
+            }
+            $sysPath = Join-Path "C:\Windows\System32" $d
+            if (-not (Test-Path $sysPath)) {
+              $bad += "$d (not found in C:\Windows\System32)"
+            }
+          }
+          Write-Host "Parsed DLL dependencies ($($dlls.Count)): $($dlls -join ', ')"
+          if ($bad.Count -gt 0) {
+            throw "Disallowed external DLL dependencies found:`n  $($bad -join "`n  ")"
+          }
+
+      - name: Isolated standalone smoke test (clean temp directory)
+        shell: pwsh
+        run: |
+          $smokeDir = Join-Path $env:TEMP "panelmate_isolated_smoke"
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          try {
+            Copy-Item -Force dist\PanelMateHMI.exe "$smokeDir\PanelMateHMI.exe"
+            $ver = & "$smokeDir\PanelMateHMI.exe" --version
+            if ($LASTEXITCODE -ne 0) { throw "--version exited with code $LASTEXITCODE" }
+            Write-Host "Version output: $ver"
+            if ($ver -notmatch 'PanelMateHMI\s+0\.3\.1') { throw "Unexpected version output: $ver" }
+            & "$smokeDir\PanelMateHMI.exe" --help
+            if ($LASTEXITCODE -ne 0) { throw "--help exited with code $LASTEXITCODE" }
+            $sampleInput = (Resolve-Path sample_project.json).Path
+            & "$smokeDir\PanelMateHMI.exe" --convert $sampleInput "$smokeDir\converted.json"
+            if ($LASTEXITCODE -ne 0) { throw "--convert exited with code $LASTEXITCODE" }
+            if (-not (Test-Path "$smokeDir\converted.json")) { throw "converted.json was not created" }
+            Write-Host "Isolated smoke test passed!"
+          } finally {
+            if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          }
 
       - name: Upload PanelMateHMI.exe workflow artifact
         uses: actions/upload-artifact@v4
