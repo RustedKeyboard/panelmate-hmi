@@ -577,6 +577,17 @@ html[data-mode="accessible"] .hmi-canvas {
   pointer-events: none !important;
   border: none !important;
   box-shadow: none !important;
+  overflow: visible !important;
+  padding: 0 !important;
+}
+.pixel-widget.pixel-vtxt .pm-indicator-body {
+  justify-content: flex-start !important;
+  padding: 0 2px !important;
+  overflow: visible !important;
+}
+.pixel-widget.pixel-vtxt .pm-indicator-label {
+  overflow: visible !important;
+  text-overflow: clip !important;
 }
 /* Compact 97x97 fixed PanelMate Dual Readout card (e.g. Breaker Adjustment) */
 .pixel-widget.pm-style-dual {
@@ -1584,6 +1595,8 @@ html[data-mode="accessible"] .diag-tab.active {
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .log-row-top {
   display: flex;
@@ -1596,6 +1609,8 @@ html[data-mode="accessible"] .diag-tab.active {
 .log-row-sub {
   color: var(--text-secondary);
   font-size: 0.76rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .log-empty {
   padding: 20px;
@@ -1703,6 +1718,8 @@ html[data-mode="accessible"] .diag-tab.active {
   font-size: 0.86rem;
   color: #fef08a;
   margin-bottom: 18px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .reconnect-btn {
@@ -1733,6 +1750,7 @@ html[data-mode="accessible"] .diag-tab.active {
   pointer-events: none;
 }
 .toast-msg {
+  max-width: min(520px, 92vw);
   padding: 9px 14px;
   border-radius: var(--radius-sm);
   background: #1e293b;
@@ -1742,6 +1760,8 @@ html[data-mode="accessible"] .diag-tab.active {
   font-size: 0.8rem;
   font-weight: 700;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .toast-msg.warn {
   border-color: #facc15;

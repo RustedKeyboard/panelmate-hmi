@@ -128,8 +128,10 @@ impl DemandPoller {
                     }
                 }
                 if let Some(ref act) = tpl.action {
-                    if let Some(ref addr) = act.address {
-                        tags.insert(addr.to_uppercase());
+                    if act.action_type.eq_ignore_ascii_case("TOGGLE") {
+                        if let Some(ref addr) = act.address {
+                            tags.insert(addr.to_uppercase());
+                        }
                     }
                 }
             }
