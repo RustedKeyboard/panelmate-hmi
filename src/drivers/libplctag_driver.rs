@@ -1,7 +1,7 @@
 //! Battle-tested `libplctag` C-library driver (enabled via `--features libplctag`)
 //! for Allen-Bradley ControlLogix `1756-DHRIO` -> DH+ -> PLC-5 (files 0..999) / SLC 500.
 //!
-//! When built with `PLCTAG_STATIC=1`, `libplctag` is statically linked straight into
+//! When built with `LIBPLCTAG_STATIC=1`, `libplctag` is statically linked straight into
 //! `PanelMateHMI.exe` so no external DLLs are required on the shop-floor PC.
 
 use std::collections::{BTreeMap, HashMap};
