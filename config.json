@@ -1,6 +1,7 @@
 {
   "project_file": "sample_project.json",
   "database_path": "hmi_logs.sqlite3",
+  "read_only": false,
   "server": {
     "host": "0.0.0.0",
     "port": 8000
@@ -19,7 +20,17 @@
       "simulate_process": true
     },
     "pycomm3_dhplus": {
-      "path": "192.168.1.10/bp/3/a/12",
+      "path": "192.168.1.10/bp/3/dhrio-a/2",
+      "plc_type": "plc5",
+      "gateway_ip": "192.168.1.10",
+      "dhrio_slot": 3,
+      "dhrio_channel": "a",
+      "dhplus_nodes_octal": true,
+      "default_plc": "PLC1",
+      "plcs": {
+        "PLC1": { "plc_type": "plc5", "dhplus_node": "2" },
+        "PLC2": { "plc_type": "slc500", "dhplus_node": "21" }
+      },
       "init_tags": false,
       "timeout": 5.0
     },

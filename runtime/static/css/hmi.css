@@ -266,6 +266,18 @@ html[data-mode="accessible"] .status-chip[data-state="offline"] {
   color: var(--text-primary);
   font-weight: 600;
 }
+.readonly-pill {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: rgba(180, 83, 9, 0.35);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+html[data-mode="accessible"] .readonly-pill {
+  background: #000000;
+  border: 2px solid #ffeb3b;
+  color: #ffeb3b;
+}
 
 .topbar-controls {
   display: flex;

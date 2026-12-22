@@ -29,8 +29,26 @@ class MockDriverConfig(BaseModel):
     simulate_process: bool = True
 
 
+class DHPlusPLCRoute(BaseModel):
+    """Per-PLC route through a ControlLogix 1756-DHRIO bridge or custom CIP path."""
+
+    plc_type: Literal["plc5", "slc500"] = "slc500"
+    dhplus_node: str | int | None = None
+    dhrio_channel: Literal["a", "b"] | None = None
+    dhrio_slot: int | None = None
+    dhplus_node_octal: bool | None = None
+    path: str | None = None
+
+
 class Pycomm3DHPlusConfig(BaseModel):
-    path: str = "192.168.1.10/bp/3/a/12"
+    path: str = "192.168.1.10/bp/3/dhrio-a/2"
+    plc_type: Literal["plc5", "slc500"] = "slc500"
+    gateway_ip: str | None = None
+    dhrio_slot: int = Field(default=3, ge=0, le=16)
+    dhrio_channel: Literal["a", "b"] = "a"
+    dhplus_nodes_octal: bool = True
+    default_plc: str = ""
+    plcs: dict[str, DHPlusPLCRoute] = Field(default_factory=dict)
     init_tags: bool = False
     timeout: float = 5.0
 
@@ -52,6 +70,7 @@ class DriverConfig(BaseModel):
 class RuntimeConfig(BaseModel):
     project_file: str = "sample_project.json"
     database_path: str = "hmi_logs.sqlite3"
+    read_only: bool = False
     server: ServerConfig = Field(default_factory=ServerConfig)
     polling: PollingConfig = Field(default_factory=PollingConfig)
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
@@ -85,5 +104,7 @@ def load_config(config_path: str | Path | None = None) -> tuple[RuntimeConfig, P
         config.project_file = os.environ["HMI_PROJECT"]
     if os.environ.get("HMI_DB"):
         config.database_path = os.environ["HMI_DB"]
+    if os.environ.get("HMI_READ_ONLY"):
+        config.read_only = os.environ["HMI_READ_ONLY"].strip().lower() in ("1", "true", "yes", "on")
 
     return config, base_dir

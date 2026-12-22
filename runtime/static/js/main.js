@@ -367,6 +367,10 @@ const renderer = new PageRenderer({
     showToast("Alarm acknowledged");
   },
   onEditValue: (editCtx) => {
+    if (state.readOnly) {
+      showToast("Read-Only Shadow Mode: PLC writes are disabled", "warn");
+      return;
+    }
     openKeypad(editCtx);
   },
 });
@@ -375,8 +379,14 @@ const wsClient = new HMIWebSocketClient({
   onWelcome: (msg) => {
     state.project = msg.project;
     state.driverType = msg.driver_type || "unknown";
+    state.readOnly = Boolean(msg.read_only);
     dom.projectTitle.textContent = msg.project?.metadata?.name || "PanelMate Open HMI";
     dom.driverPill.textContent = `DRIVER: ${state.driverType.toUpperCase()}`;
+
+    const roPill = document.getElementById("readonly-pill");
+    if (roPill) {
+      roPill.classList.toggle("hidden", !state.readOnly);
+    }
 
     const isMock = state.driverType === "mock";
     dom.tabSimBtn.classList.toggle("hidden", !isMock);
