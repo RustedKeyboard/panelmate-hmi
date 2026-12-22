@@ -42,6 +42,10 @@ pub fn lookup_static_asset(path: &str) -> Option<EmbeddedAsset> {
             content_type: "application/javascript; charset=utf-8",
             bytes: include_bytes!("../../runtime/static/js/setup.js"),
         }),
+        "/static/js/editor.js" => Some(EmbeddedAsset {
+            content_type: "application/javascript; charset=utf-8",
+            bytes: include_bytes!("../../runtime/static/js/editor.js"),
+        }),
         _ => None,
     }
 }

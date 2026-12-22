@@ -135,7 +135,7 @@ jobs:
             $ver = & "$smokeDir\PanelMateHMI.exe" --version
             if ($LASTEXITCODE -ne 0) { throw "--version exited with code $LASTEXITCODE" }
             Write-Host "Version output: $ver"
-            if ($ver -notmatch 'PanelMateHMI\s+0\.3\.6') { throw "Unexpected version output: $ver" }
+            if ($ver -notmatch 'PanelMateHMI\s+0\.3\.7') { throw "Unexpected version output: $ver" }
             & "$smokeDir\PanelMateHMI.exe" --help
             if ($LASTEXITCODE -ne 0) { throw "--help exited with code $LASTEXITCODE" }
             $sampleInput = (Resolve-Path sample_project.json).Path

@@ -16,6 +16,7 @@ export class HMIWebSocketClient {
     onDisconnectChange,
     onLogsData,
     onToast,
+    onProjectReload,
   }) {
     this.onWelcome = onWelcome;
     this.onStateUpdate = onStateUpdate;
@@ -24,10 +25,12 @@ export class HMIWebSocketClient {
     this.onDisconnectChange = onDisconnectChange;
     this.onLogsData = onLogsData;
     this.onToast = onToast;
+    this.onProjectReload = onProjectReload;
 
     this.ws = null;
     this.wsConnected = false;
     this.plcConnected = false;
+    this.reloadingProject = false;
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
     this.staleCheckTimer = null;
@@ -90,6 +93,7 @@ export class HMIWebSocketClient {
     switch (msg.type) {
       case "welcome":
         this.serverStale = false;
+        this.reloadingProject = false;
         if (this.onWelcome) this.onWelcome(msg);
         break;
 
@@ -146,6 +150,11 @@ export class HMIWebSocketClient {
         }
         break;
 
+      case "project_reload":
+        if (this.onProjectReload) this.onProjectReload();
+        this.reconnectSeamless();
+        break;
+
       case "reload":
         window.location.reload();
         break;
@@ -155,12 +164,40 @@ export class HMIWebSocketClient {
     }
   }
 
+  reconnectSeamless() {
+    this.reloadingProject = true;
+    this.reconnectAttempts = 0;
+    this.releaseAllMomentaryLocalOnly();
+    this._stopStaleMonitor();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const oldWs = this.ws;
+    this.ws = null;
+    this.wsConnected = false;
+    if (oldWs) {
+      try {
+        oldWs.close();
+      } catch {
+        // ignore close error
+      }
+    }
+    this.connect();
+  }
+
   _handleWsDrop(reason) {
     this.wsConnected = false;
     this.plcConnected = false;
     this.serverStale = false;
     this.releaseAllMomentaryLocalOnly();
     this._stopStaleMonitor();
+
+    if (this.reloadingProject && this.reconnectAttempts <= 2) {
+      this._scheduleReconnect(50);
+      return;
+    }
+    this.reloadingProject = false;
 
     if (this.onDisconnectChange) {
       this.onDisconnectChange({
@@ -174,10 +211,13 @@ export class HMIWebSocketClient {
     this._scheduleReconnect();
   }
 
-  _scheduleReconnect() {
+  _scheduleReconnect(overrideDelayMs = null) {
     if (this.reconnectTimer) return;
     this.reconnectAttempts += 1;
-    const delay = Math.min(4000, 600 + this.reconnectAttempts * 400);
+    const delay =
+      overrideDelayMs !== null
+        ? overrideDelayMs
+        : Math.min(4000, 600 + this.reconnectAttempts * 400);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();

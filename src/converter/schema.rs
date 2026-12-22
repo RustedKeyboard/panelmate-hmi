@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::engine::evaluator::extract_tags;
 use crate::json::JsonValue;
 
 /// Reject driver-specific OPC topic prefixes (`[Topic]`), `ns=2;`, CIP paths (`/bp/`),
@@ -26,11 +27,20 @@ pub fn validate_transport_agnostic_address(raw: &str) -> Result<String, String> 
             trimmed
         ));
     }
-    // Check for raw IPv4 address (d.d.d.d)
+    // Check for raw IPv4 address (d.d.d.d), including embedded inside paths or expressions.
     let parts: Vec<&str> = trimmed.split('.').collect();
     if parts.len() >= 4 {
         for w in parts.windows(4) {
-            if w.iter().all(|seg| !seg.is_empty() && seg.len() <= 3 && seg.chars().all(|c| c.is_ascii_digit())) {
+            let d0 = w[0]
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            let mid_ok = w[1..=2]
+                .iter()
+                .all(|seg| !seg.is_empty() && seg.len() <= 3 && seg.chars().all(|c| c.is_ascii_digit()));
+            let d3 = w[3].chars().take_while(|c| c.is_ascii_digit()).count();
+            if (1..=3).contains(&d0) && mid_ok && (1..=3).contains(&d3) {
                 return Err(format!(
                     "PLC address '{}' contains an IP address; project.json must remain transport-agnostic.",
                     trimmed
@@ -278,6 +288,104 @@ impl ProjectSchema {
             }
         }
         set.into_iter().collect()
+    }
+
+    /// Validate all PLC addresses and synchronize extracted `tags` lists across alarms
+    /// and page templates while preserving `tpl.tags` order (`tags[0]` = primary, `tags[1]` = secondary).
+    pub fn sync_extracted_tags(&mut self) -> Result<(), String> {
+        fn push_unique_upper(out: &mut Vec<String>, raw: &str) -> Result<(), String> {
+            let valid = validate_transport_agnostic_address(raw)?;
+            let up = valid.to_uppercase();
+            if !up.is_empty() && !out.iter().any(|existing| existing == &up) {
+                out.push(up);
+            }
+            Ok(())
+        }
+
+        if let Some(ref reg) = self.metadata.page_change_to_plc {
+            let valid = validate_transport_agnostic_address(reg)?;
+            self.metadata.page_change_to_plc = if valid.is_empty() {
+                None
+            } else {
+                Some(valid.to_uppercase())
+            };
+        }
+        if let Some(ref reg) = self.metadata.page_change_from_plc {
+            let valid = validate_transport_agnostic_address(reg)?;
+            self.metadata.page_change_from_plc = if valid.is_empty() {
+                None
+            } else {
+                Some(valid.to_uppercase())
+            };
+        }
+
+        for alarm in &mut self.alarms {
+            let _ = validate_transport_agnostic_address(&alarm.expression)?;
+            let mut tags = Vec::new();
+            for t in &alarm.tags {
+                push_unique_upper(&mut tags, t)?;
+            }
+            for t in extract_tags(&alarm.expression) {
+                push_unique_upper(&mut tags, &t)?;
+            }
+            alarm.tags = tags;
+        }
+
+        for page in &mut self.pages {
+            for tpl in &mut page.templates {
+                let mut tags = Vec::new();
+                for t in &tpl.tags {
+                    push_unique_upper(&mut tags, t)?;
+                }
+                if let Some(ref expr) = tpl.value_expression {
+                    let _ = validate_transport_agnostic_address(expr)?;
+                    for t in extract_tags(expr) {
+                        push_unique_upper(&mut tags, &t)?;
+                    }
+                }
+                if let Some(sec_expr) = tpl
+                    .options
+                    .get("secondary_value_expression")
+                    .and_then(|v| v.as_str())
+                {
+                    let _ = validate_transport_agnostic_address(sec_expr)?;
+                    for t in extract_tags(sec_expr) {
+                        push_unique_upper(&mut tags, &t)?;
+                    }
+                }
+                for st in &tpl.states {
+                    let _ = validate_transport_agnostic_address(&st.expression)?;
+                    for t in extract_tags(&st.expression) {
+                        push_unique_upper(&mut tags, &t)?;
+                    }
+                }
+                if let Some(controls) = tpl.options.get("controls").and_then(|v| v.as_array()) {
+                    for item in controls {
+                        if let Some(addr) = item.get_str("address") {
+                            let valid = validate_transport_agnostic_address(addr)?;
+                            if !valid.is_empty() {
+                                for t in extract_tags(&valid) {
+                                    push_unique_upper(&mut tags, &t)?;
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(wa) = tpl.options.get("write_address").and_then(|v| v.as_str()) {
+                    let _ = validate_transport_agnostic_address(wa)?;
+                }
+                if let Some(ref act) = tpl.action {
+                    if let Some(ref addr) = act.address {
+                        let valid = validate_transport_agnostic_address(addr)?;
+                        if !valid.is_empty() && act.action_type.eq_ignore_ascii_case("TOGGLE") {
+                            push_unique_upper(&mut tags, &valid)?;
+                        }
+                    }
+                }
+                tpl.tags = tags;
+            }
+        }
+        Ok(())
     }
 
     pub fn to_json(&self) -> JsonValue {
@@ -643,4 +751,125 @@ fn page_from_json(v: &JsonValue) -> Result<PageDef, String> {
         }
     }
     Ok(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_extracted_tags_preserves_order_extracts_expressions_and_rejects_ips() {
+        let mut opts = BTreeMap::new();
+        opts.insert(
+            "secondary_value_expression".to_string(),
+            JsonValue::from("S.N83:2 / 10"),
+        );
+        opts.insert(
+            "write_address".to_string(),
+            JsonValue::from("BOT.F455:10"),
+        );
+        opts.insert(
+            "controls".to_string(),
+            JsonValue::Array(vec![JsonValue::from_pairs([
+                ("slot", JsonValue::Int(1)),
+                ("label", JsonValue::from("BUMP")),
+                ("address", JsonValue::from("B.B80/6")),
+            ])]),
+        );
+
+        let mut proj = ProjectSchema {
+            schema_version: "1.0".to_string(),
+            metadata: ProjectMetadata {
+                page_change_to_plc: Some(" n452:0 ".to_string()),
+                ..Default::default()
+            },
+            alarms: vec![AlarmDef {
+                id: "alm_1".to_string(),
+                code: 101,
+                priority: "high".to_string(),
+                expression: "bot.b450/7 == 1 && a.n7:10 > 5".to_string(),
+                message_id: None,
+                text: "Fault".to_string(),
+                tags: vec![],
+            }],
+            pages: vec![PageDef {
+                id: "page_0".to_string(),
+                templates: vec![
+                    TemplateDef {
+                        id: "ro_1".to_string(),
+                        tpl_type: "readout".to_string(),
+                        name: "Dual".to_string(),
+                        x: 0,
+                        y: 0,
+                        w: 100,
+                        h: 50,
+                        z_index: 1,
+                        tags: vec!["T.F95:18".to_string()],
+                        value_expression: Some("t.f95:18 + t.n93:30".to_string()),
+                        states: vec![StateCondition {
+                            expression: "b.b80/1 == 1".to_string(),
+                            ..Default::default()
+                        }],
+                        action: None,
+                        options: opts,
+                    },
+                    TemplateDef {
+                        id: "btn_mom".to_string(),
+                        tpl_type: "control_button".to_string(),
+                        name: "Start".to_string(),
+                        x: 10,
+                        y: 10,
+                        w: 60,
+                        h: 30,
+                        z_index: 2,
+                        tags: vec![],
+                        value_expression: None,
+                        states: vec![],
+                        action: Some(WriteAction {
+                            action_type: "MOMENTARY".to_string(),
+                            address: Some("BOT.B450/1".to_string()),
+                            ..Default::default()
+                        }),
+                        options: BTreeMap::new(),
+                    },
+                    TemplateDef {
+                        id: "btn_tog".to_string(),
+                        tpl_type: "control_button".to_string(),
+                        name: "Auto".to_string(),
+                        x: 80,
+                        y: 10,
+                        w: 60,
+                        h: 30,
+                        z_index: 3,
+                        tags: vec![],
+                        value_expression: None,
+                        states: vec![],
+                        action: Some(WriteAction {
+                            action_type: "TOGGLE".to_string(),
+                            address: Some("BOT.B450/2".to_string()),
+                            ..Default::default()
+                        }),
+                        options: BTreeMap::new(),
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        proj.sync_extracted_tags().unwrap();
+        assert_eq!(proj.metadata.page_change_to_plc.as_deref(), Some("N452:0"));
+        assert_eq!(proj.alarms[0].tags, vec!["BOT.B450/7", "A.N7:10"]);
+        assert_eq!(
+            proj.pages[0].templates[0].tags,
+            vec!["T.F95:18", "T.N93:30", "S.N83:2", "B.B80/1", "B.B80/6"]
+        );
+        // MOMENTARY write-only stays out of polled tags; TOGGLE is included
+        assert!(proj.pages[0].templates[1].tags.is_empty());
+        assert_eq!(proj.pages[0].templates[2].tags, vec!["BOT.B450/2"]);
+
+        // Reject raw IP / OPC topic prefixes
+        proj.alarms[0].expression = "[Line4]N7:0 == 1".to_string();
+        assert!(proj.sync_extracted_tags().is_err());
+    }
 }

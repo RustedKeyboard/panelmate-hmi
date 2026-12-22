@@ -51,6 +51,17 @@
           <button type="button" class="toolbar-btn icon-only" id="btn-font-up" aria-label="Increase font size" title="Increase font size">A+</button>
         </div>
 
+        <button
+          type="button"
+          class="toolbar-btn"
+          id="btn-edit-mode"
+          aria-pressed="false"
+          title="Edit Buttons, Tags, Colors & Alarms (Alt+E)"
+        >
+          <span class="btn-icon" aria-hidden="true">&#9998;</span>
+          <span>Edit Screen</span>
+        </button>
+
         <a
           href="/setup"
           class="toolbar-btn"
@@ -77,17 +88,23 @@
       </div>
     </header>
 
-    <!-- Main PanelMate Grid Canvas -->
-    <main class="hmi-stage-wrap" id="hmi-stage" tabindex="-1">
-      <div class="hmi-canvas" id="hmi-canvas" role="region" aria-label="HMI Operator Screen">
-        <!-- Static Background Primitives Layer (SVG) -->
-        <svg class="hmi-primitives-layer" id="hmi-primitives-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
-        <!-- Dynamic PanelMate Templates Layer (CSS Grid or Pixel Overlay) -->
-        <div class="hmi-grid-layer" id="hmi-grid"></div>
-        <!-- Static Foreground Text Layer (SVG, non-interactive) for Pixel Mode -->
-        <svg class="hmi-overlay-layer" id="hmi-overlay-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
-      </div>
-    </main>
+    <!-- In-Browser Edit Mode Toolbar (shown only when editing) -->
+    <div class="editor-toolbar hidden" id="editor-toolbar" role="toolbar" aria-label="Screen Editor Tools"></div>
+
+    <!-- Main Workspace (Canvas + Docked Right Inspector in Edit Mode) -->
+    <div class="hmi-workspace">
+      <main class="hmi-stage-wrap" id="hmi-stage" tabindex="-1">
+        <div class="hmi-canvas" id="hmi-canvas" role="region" aria-label="HMI Operator Screen">
+          <!-- Static Background Primitives Layer (SVG) -->
+          <svg class="hmi-primitives-layer" id="hmi-primitives-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
+          <!-- Dynamic PanelMate Templates Layer (CSS Grid or Pixel Overlay) -->
+          <div class="hmi-grid-layer" id="hmi-grid"></div>
+          <!-- Static Foreground Text Layer (SVG, non-interactive) for Pixel Mode -->
+          <svg class="hmi-overlay-layer pm-overlay-layer" id="hmi-overlay-svg" aria-hidden="true" preserveAspectRatio="none"></svg>
+        </div>
+      </main>
+      <aside class="editor-sidebar hidden" id="editor-sidebar" aria-label="Screen Element Inspector"></aside>
+    </div>
 
     <!-- Bottom PanelMate Softkey Page Bar -->
     <nav class="hmi-pagebar" id="hmi-pagebar" aria-label="HMI Screen Pages">
@@ -95,6 +112,7 @@
       <div class="keyboard-hints" aria-hidden="true">
         <span><kbd>Alt+1..4</kbd> Pages</span>
         <span><kbd>Alt+A</kbd> Accessible</span>
+        <span><kbd>Alt+E</kbd> Edit</span>
         <span><kbd>Alt+L</kbd> Logs</span>
         <span><kbd>Space</kbd> Hold Momentary</span>
       </div>
@@ -224,6 +242,32 @@
       <div class="keypad-actions">
         <button type="button" class="pm-bevel-btn primary" id="keypad-submit">ENTER</button>
         <button type="button" class="pm-bevel-btn secondary" id="keypad-cancel">CANCEL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tag autocomplete list populated dynamically by HMIEditor -->
+  <datalist id="editor-known-tags"></datalist>
+
+  <!-- Alarms & PanelMate Message Library Editor Modal -->
+  <div class="ed-modal-overlay hidden" id="alarms-editor-modal"></div>
+
+  <!-- Supervisor PIN Modal for Edit Mode Unlock -->
+  <div class="ed-modal-overlay hidden" id="editor-pin-modal" role="dialog" aria-modal="true" aria-labelledby="ed-pin-title">
+    <div class="ed-modal-card compact">
+      <div class="ed-modal-header">
+        <h2 id="ed-pin-title">Supervisor PIN Required</h2>
+      </div>
+      <div class="ed-modal-body">
+        <div class="ed-field">
+          <label for="ed-pin-input">Enter Supervisor PIN to edit screens &amp; alarms</label>
+          <input type="password" id="ed-pin-input" autocomplete="off" />
+        </div>
+        <div class="toast-msg warn hidden" id="ed-pin-error" style="font-size:0.75rem;"></div>
+      </div>
+      <div class="ed-modal-footer">
+        <button type="button" class="ed-btn" id="ed-pin-cancel">Cancel</button>
+        <button type="button" class="ed-btn primary" id="ed-pin-submit">Unlock Edit Mode</button>
       </div>
     </div>
   </div>

@@ -47,7 +47,19 @@ function inferStatusCue(label = "", blink = false) {
 }
 
 export class PageRenderer {
-  constructor({ canvasEl, gridEl, svgEl, overlaySvgEl, onDiscreteAction, onMomentaryPress, onMomentaryRelease, onAckAlarm, onEditValue }) {
+  constructor({
+    canvasEl,
+    gridEl,
+    svgEl,
+    overlaySvgEl,
+    onDiscreteAction,
+    onMomentaryPress,
+    onMomentaryRelease,
+    onAckAlarm,
+    onEditValue,
+    onEditorSelect,
+    onEditorGeometryChange,
+  }) {
     this.canvasEl = canvasEl || gridEl?.parentElement || null;
     this.gridEl = gridEl;
     this.svgEl = svgEl;
@@ -57,12 +69,308 @@ export class PageRenderer {
     this.onMomentaryRelease = onMomentaryRelease;
     this.onAckAlarm = onAckAlarm;
     this.onEditValue = onEditValue;
+    this.onEditorSelect = onEditorSelect || null;
+    this.onEditorGeometryChange = onEditorGeometryChange || null;
 
     this.currentPage = null;
     this.selectedTemplateId = null;
     this.selectedRow = null; // "primary" | "secondary" | null
     this.controlPanelEl = null;
     this.widgetRefs = new Map(); // templateId -> { tpl, root, refs }
+
+    // Edit Mode state
+    this.editMode = false;
+    this.editorSelection = null; // { kind: "template"|"primitive"|"page", id?, index? }
+    this.editorPreviewState = null; // { templateId, index }
+    this.editorSnapPx = 4;
+    this._bindEditorPointerHandlers();
+  }
+
+  setEditMode(enabled) {
+    this.editMode = Boolean(enabled);
+    if (this.canvasEl) {
+      this.canvasEl.classList.toggle("is-edit-mode", this.editMode);
+    }
+    if (!this.editMode) {
+      this.editorSelection = null;
+      this.editorPreviewState = null;
+    }
+    if (this.currentPage) {
+      this.renderPage(this.currentPage);
+    }
+  }
+
+  setEditorPreviewState(templateId, stateIndex) {
+    if (templateId && typeof stateIndex === "number" && stateIndex >= 0) {
+      this.editorPreviewState = { templateId, index: stateIndex };
+    } else {
+      this.editorPreviewState = null;
+    }
+  }
+
+  setEditorSnap(snapPx) {
+    this.editorSnapPx = Math.max(1, Number(snapPx) || 1);
+  }
+
+  setEditorSelection(sel) {
+    this.editorSelection = sel || null;
+    this._applyEditorSelectionHighlight();
+  }
+
+  _applyEditorSelectionHighlight() {
+    // Clear existing template highlights & resize handles
+    for (const entry of this.widgetRefs.values()) {
+      entry.root.classList.remove("pm-editor-selected");
+      entry.root.querySelectorAll(".pm-resize-handle").forEach((h) => h.remove());
+    }
+    // Clear existing primitive highlights
+    for (const svg of [this.svgEl, this.overlaySvgEl]) {
+      if (!svg) continue;
+      svg.querySelectorAll(".pm-prim-selected").forEach((el) => el.classList.remove("pm-prim-selected"));
+    }
+
+    if (!this.editMode || !this.editorSelection) return;
+
+    if (this.editorSelection.kind === "template" && this.editorSelection.id) {
+      const entry = this.widgetRefs.get(this.editorSelection.id);
+      if (entry) {
+        entry.root.classList.add("pm-editor-selected");
+        for (const dir of ["nw", "ne", "sw", "se"]) {
+          const handle = document.createElement("span");
+          handle.className = `pm-resize-handle dir-${dir}`;
+          handle.dataset.dir = dir;
+          handle.setAttribute("aria-hidden", "true");
+          entry.root.appendChild(handle);
+        }
+      }
+    } else if (this.editorSelection.kind === "primitive" && this.editorSelection.index !== undefined) {
+      const selIdx = String(this.editorSelection.index);
+      for (const svg of [this.svgEl, this.overlaySvgEl]) {
+        if (!svg) continue;
+        svg.querySelectorAll(`[data-prim-index="${selIdx}"]`).forEach((el) => {
+          el.classList.add("pm-prim-selected");
+        });
+      }
+    }
+  }
+
+  _snapVal(val, snap) {
+    return snap <= 1 ? Math.round(val) : Math.round(val / snap) * snap;
+  }
+
+  _bindEditorPointerHandlers() {
+    if (!this.canvasEl) return;
+    this.canvasEl.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (!this.editMode || !this.currentPage) return;
+        if (ev.button !== undefined && ev.button !== 0) return;
+
+        // Ignore clicks inside the PanelMate control softkeys panel when selecting widgets behind it?
+        // Actually stop propagation so no PLC action ever fires while in Edit Mode.
+        ev.preventDefault();
+        ev.stopPropagation();
+
+        const page = this.currentPage;
+        const isPixel = page.layout_mode === "pixel";
+        const cw = page.canvas_width || 640;
+        const ch = page.canvas_height || 464;
+        const cols = page.grid_cols || 12;
+        const rows = page.grid_rows || 8;
+        const rect = this.canvasEl.getBoundingClientRect();
+
+        // 1. Check resize handle on selected template
+        const handleEl = ev.target.closest?.(".pm-resize-handle");
+        if (handleEl && this.editorSelection?.kind === "template") {
+          const tplId = this.editorSelection.id;
+          const entry = this.widgetRefs.get(tplId);
+          if (!entry) return;
+          const dir = handleEl.dataset.dir || "se";
+          const startX = ev.clientX;
+          const startY = ev.clientY;
+          const orig = {
+            x: Number(entry.tpl.x || 0),
+            y: Number(entry.tpl.y || 0),
+            w: Number(entry.tpl.w || (isPixel ? 48 : 2)),
+            h: Number(entry.tpl.h || (isPixel ? 24 : 1)),
+          };
+          let cur = { ...orig };
+
+          const onMove = (mEv) => {
+            const dxPx = ((mEv.clientX - startX) / Math.max(rect.width, 1)) * (isPixel ? cw : cols);
+            const dyPx = ((mEv.clientY - startY) / Math.max(rect.height, 1)) * (isPixel ? ch : rows);
+            let { x, y, w, h } = orig;
+            const minW = isPixel ? 12 : 1;
+            const minH = isPixel ? 12 : 1;
+            const snap = isPixel ? this.editorSnapPx : 1;
+
+            if (dir.includes("e")) w = orig.w + dxPx;
+            if (dir.includes("s")) h = orig.h + dyPx;
+            if (dir.includes("w")) {
+              x = orig.x + dxPx;
+              w = orig.w - dxPx;
+            }
+            if (dir.includes("n")) {
+              y = orig.y + dyPx;
+              h = orig.h - dyPx;
+            }
+
+            x = clamp(this._snapVal(x, snap), 0, (isPixel ? cw : cols) - minW);
+            y = clamp(this._snapVal(y, snap), 0, (isPixel ? ch : rows) - minH);
+            w = clamp(this._snapVal(w, snap), minW, (isPixel ? cw : cols) - x);
+            h = clamp(this._snapVal(h, snap), minH, (isPixel ? ch : rows) - y);
+            cur = { x, y, w, h };
+
+            if (isPixel) {
+              entry.root.style.left = `${(x / cw) * 100}%`;
+              entry.root.style.top = `${(y / ch) * 100}%`;
+              entry.root.style.width = `${(w / cw) * 100}%`;
+              entry.root.style.height = `${(h / ch) * 100}%`;
+            } else {
+              entry.root.style.gridColumn = `${x + 1} / span ${w}`;
+              entry.root.style.gridRow = `${y + 1} / span ${h}`;
+            }
+          };
+
+          const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            if (
+              (cur.x !== orig.x || cur.y !== orig.y || cur.w !== orig.w || cur.h !== orig.h) &&
+              this.onEditorGeometryChange
+            ) {
+              this.onEditorGeometryChange({ kind: "template", id: tplId, ...cur });
+            }
+          };
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+          return;
+        }
+
+        // 2. Check template widget click/drag
+        const widgetEl = ev.target.closest?.("[data-template-id]");
+        if (widgetEl) {
+          const tplId = widgetEl.dataset.templateId;
+          const entry = this.widgetRefs.get(tplId);
+          if (!entry) return;
+          this.setEditorSelection({ kind: "template", id: tplId });
+          if (this.onEditorSelect) {
+            this.onEditorSelect({ kind: "template", id: tplId });
+          }
+
+          const startX = ev.clientX;
+          const startY = ev.clientY;
+          const orig = {
+            x: Number(entry.tpl.x || 0),
+            y: Number(entry.tpl.y || 0),
+            w: Number(entry.tpl.w || (isPixel ? 48 : 2)),
+            h: Number(entry.tpl.h || (isPixel ? 24 : 1)),
+          };
+          let cur = { ...orig };
+          let moved = false;
+
+          const onMove = (mEv) => {
+            if (Math.hypot(mEv.clientX - startX, mEv.clientY - startY) < 3 && !moved) return;
+            moved = true;
+            const dx = ((mEv.clientX - startX) / Math.max(rect.width, 1)) * (isPixel ? cw : cols);
+            const dy = ((mEv.clientY - startY) / Math.max(rect.height, 1)) * (isPixel ? ch : rows);
+            const snap = isPixel ? this.editorSnapPx : 1;
+            const x = clamp(this._snapVal(orig.x + dx, snap), 0, (isPixel ? cw : cols) - orig.w);
+            const y = clamp(this._snapVal(orig.y + dy, snap), 0, (isPixel ? ch : rows) - orig.h);
+            cur = { x, y, w: orig.w, h: orig.h };
+            if (isPixel) {
+              entry.root.style.left = `${(x / cw) * 100}%`;
+              entry.root.style.top = `${(y / ch) * 100}%`;
+            } else {
+              entry.root.style.gridColumn = `${x + 1} / span ${orig.w}`;
+              entry.root.style.gridRow = `${y + 1} / span ${orig.h}`;
+            }
+          };
+
+          const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            if (moved && (cur.x !== orig.x || cur.y !== orig.y) && this.onEditorGeometryChange) {
+              this.onEditorGeometryChange({ kind: "template", id: tplId, ...cur });
+            }
+          };
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+          return;
+        }
+
+        // 3. Check static SVG primitive click/drag
+        const primEl = ev.target.closest?.("[data-prim-index]");
+        if (primEl) {
+          const pIdx = Number(primEl.dataset.primIndex);
+          const prim = (page.primitives || [])[pIdx];
+          if (prim) {
+            this.setEditorSelection({ kind: "primitive", index: pIdx });
+            if (this.onEditorSelect) {
+              this.onEditorSelect({ kind: "primitive", index: pIdx });
+            }
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const origX = Number(prim.x || 0);
+            const origY = Number(prim.y || 0);
+            const origX1 = Number(prim.x1 || 0);
+            const origY1 = Number(prim.y1 || 0);
+            const origX2 = Number(prim.x2 || 0);
+            const origY2 = Number(prim.y2 || 0);
+            let moved = false;
+            let lastDx = 0;
+            let lastDy = 0;
+
+            const onMove = (mEv) => {
+              if (Math.hypot(mEv.clientX - startX, mEv.clientY - startY) < 3 && !moved) return;
+              moved = true;
+              const snap = isPixel ? this.editorSnapPx : 1;
+              lastDx = this._snapVal(
+                ((mEv.clientX - startX) / Math.max(rect.width, 1)) * (isPixel ? cw : cols),
+                snap
+              );
+              lastDy = this._snapVal(
+                ((mEv.clientY - startY) / Math.max(rect.height, 1)) * (isPixel ? ch : rows),
+                snap
+              );
+            };
+            const onUp = () => {
+              window.removeEventListener("pointermove", onMove);
+              window.removeEventListener("pointerup", onUp);
+              if (moved && (lastDx !== 0 || lastDy !== 0) && this.onEditorGeometryChange) {
+                if (prim.type === "line") {
+                  this.onEditorGeometryChange({
+                    kind: "primitive",
+                    index: pIdx,
+                    x1: origX1 + lastDx,
+                    y1: origY1 + lastDy,
+                    x2: origX2 + lastDx,
+                    y2: origY2 + lastDy,
+                  });
+                } else {
+                  this.onEditorGeometryChange({
+                    kind: "primitive",
+                    index: pIdx,
+                    x: Math.max(0, origX + lastDx),
+                    y: Math.max(0, origY + lastDy),
+                  });
+                }
+              }
+            };
+            window.addEventListener("pointermove", onMove);
+            window.addEventListener("pointerup", onUp);
+            return;
+          }
+        }
+
+        // 4. Empty canvas click selects page settings & background
+        this.setEditorSelection({ kind: "page" });
+        if (this.onEditorSelect) {
+          this.onEditorSelect({ kind: "page" });
+        }
+      },
+      true
+    );
   }
 
   setSelectedTemplate(templateId, row = null) {
@@ -138,6 +446,7 @@ export class PageRenderer {
       const ctrlId = `${tpl.id}_ctrl_${s}`;
       let active = false;
       const press = (ev) => {
+        if (this.editMode) return;
         if (ev) ev.preventDefault();
         if (active) return;
         active = true;
@@ -254,6 +563,7 @@ export class PageRenderer {
     }
 
     this.setSelectedTemplate(defaultSelected);
+    this._applyEditorSelectionHighlight();
   }
 
   _renderPixelPrimitives(primitives, cw, ch, templates = [], pageBg = "#081b4d") {
@@ -287,7 +597,8 @@ export class PageRenderer {
           prim.y <= t.y + t.h
       );
 
-    for (const prim of primitives) {
+    for (let primIdx = 0; primIdx < primitives.length; primIdx++) {
+      const prim = primitives[primIdx];
       if (prim.type === "rect") {
         const attrs = {
           x: prim.x,
@@ -297,6 +608,7 @@ export class PageRenderer {
           fill: prim.fill || "none",
           stroke: prim.stroke || "none",
           "stroke-width": prim.stroke_width || 1,
+          "data-prim-index": String(primIdx),
         };
         if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
         this.svgEl.appendChild(createSvgEl("rect", attrs));
@@ -308,11 +620,12 @@ export class PageRenderer {
           y2: prim.y2,
           stroke: prim.stroke || "#475569",
           "stroke-width": prim.stroke_width || 1,
+          "data-prim-index": String(primIdx),
         };
         if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
         this.svgEl.appendChild(createSvgEl("line", attrs));
       } else if (prim.type === "text") {
-        if (isOccludedByHigherTemplate(prim)) continue;
+        if (!this.editMode && isOccludedByHigherTemplate(prim)) continue;
         const targetSvg = this.overlaySvgEl || this.svgEl;
         const lines = String(prim.text || "").split("\n");
         const rawFs = prim.font_size || 11;
@@ -337,6 +650,7 @@ export class PageRenderer {
               width: estW,
               height: estH,
               fill: prim.bg_color,
+              "data-prim-index": String(primIdx),
             })
           );
         }
@@ -348,6 +662,7 @@ export class PageRenderer {
           "font-size": fs,
           "font-weight": prim.bold ? "700" : "600",
           "font-family": "var(--font-mono)",
+          "data-prim-index": String(primIdx),
         });
         lines.forEach((ln, i) => {
           const tspan = createSvgEl("tspan", {
@@ -366,7 +681,8 @@ export class PageRenderer {
     this.svgEl.innerHTML = "";
     this.svgEl.setAttribute("viewBox", `0 0 ${cols * 100} ${rows * 100}`);
 
-    for (const prim of primitives) {
+    for (let primIdx = 0; primIdx < primitives.length; primIdx++) {
+      const prim = primitives[primIdx];
       if (prim.type === "rect") {
         const attrs = {
           x: prim.x * 100,
@@ -377,6 +693,7 @@ export class PageRenderer {
           stroke: prim.stroke || "#334155",
           "stroke-width": (prim.stroke_width || 1) * 1.5,
           rx: 0,
+          "data-prim-index": String(primIdx),
         };
         if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
         this.svgEl.appendChild(createSvgEl("rect", attrs));
@@ -388,6 +705,7 @@ export class PageRenderer {
           y2: prim.y2 * 100,
           stroke: prim.stroke || "#475569",
           "stroke-width": (prim.stroke_width || 2) * 1.5,
+          "data-prim-index": String(primIdx),
         };
         if (prim.stroke_dasharray) attrs["stroke-dasharray"] = prim.stroke_dasharray;
         this.svgEl.appendChild(createSvgEl("line", attrs));
@@ -400,6 +718,7 @@ export class PageRenderer {
           "font-weight": prim.bold ? "700" : "500",
           "font-family": "var(--font-mono)",
           "letter-spacing": "1.2",
+          "data-prim-index": String(primIdx),
         });
         textEl.textContent = prim.text || "";
         this.svgEl.appendChild(textEl);
@@ -452,7 +771,10 @@ export class PageRenderer {
       ackBtn.className = "alarm-ack-btn hidden";
       ackBtn.textContent = "ACK ALARM";
       ackBtn.setAttribute("aria-label", "Acknowledge active alarms");
-      ackBtn.addEventListener("click", () => this.onAckAlarm(null));
+      ackBtn.addEventListener("click", () => {
+        if (this.editMode) return;
+        this.onAckAlarm(null);
+      });
       root.appendChild(ackBtn);
     }
 
@@ -487,7 +809,11 @@ export class PageRenderer {
 
     const label = document.createElement("span");
     label.className = "pm-indicator-label";
-    label.textContent = tpl.options?.visibility_text ? "" : "--";
+    const previewLabel =
+      tpl.states?.find((s) => s.label && s.label.trim())?.label || tpl.name || tpl.id;
+    label.textContent = tpl.options?.visibility_text
+      ? (this.editMode ? previewLabel : "")
+      : "--";
 
     body.append(led, label);
 
@@ -498,13 +824,19 @@ export class PageRenderer {
     root.append(header, body, cue);
 
     if (tpl.options?.visibility_text) {
-      root.style.visibility = "hidden";
+      if (this.editMode) {
+        root.style.visibility = "visible";
+        root.classList.add("pm-edit-ghost-vtxt");
+      } else {
+        root.style.visibility = "hidden";
+      }
     }
 
     if (Array.isArray(tpl.options?.controls) && tpl.options.controls.length > 0) {
       root.style.cursor = "pointer";
       root.classList.add("pm-selectable-indicator");
       root.addEventListener("click", () => {
+        if (this.editMode) return;
         this.setSelectedTemplate(tpl.id, "primary");
       });
     }
@@ -543,10 +875,12 @@ export class PageRenderer {
 
     const main = document.createElement("div");
     main.className = "pm-readout-main";
+    if (opts.bg) main.style.backgroundColor = opts.bg;
 
     const valEl = document.createElement("span");
     valEl.className = "pm-readout-value";
     valEl.textContent = "--";
+    if (opts.fg) valEl.style.color = opts.fg;
 
     const unitEl = document.createElement("span");
     unitEl.className = "pm-readout-units";
@@ -561,12 +895,13 @@ export class PageRenderer {
     root.append(header, main, statusEl);
 
     const decimals = Number(opts.decimals ?? 0);
-    const refs = { style: "standard", valEl, unitEl, statusEl, lastVal: 0 };
+    const refs = { style: "standard", mainEl: main, valEl, unitEl, statusEl, lastVal: 0 };
     if (opts.editable) {
       const writeAddr = opts.write_address || tpl.value_expression || (tpl.tags || [])[0] || "";
       if (writeAddr) {
         root.style.cursor = "pointer";
         root.addEventListener("click", () => {
+          if (this.editMode) return;
           this.setSelectedTemplate(tpl.id);
           if (this.onEditValue) {
             this.onEditValue({
@@ -661,12 +996,14 @@ export class PageRenderer {
     });
 
     row1.addEventListener("click", () => {
+      if (this.editMode) return;
       this.setSelectedTemplate(tpl.id, "primary");
       if (!hasControls && this.onEditValue && primaryTag) {
         this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: primaryLabel, address: primaryTag, currentValue: refs.lastVal, decimals });
       }
     });
     row2.addEventListener("click", () => {
+      if (this.editMode) return;
       this.setSelectedTemplate(tpl.id, "secondary");
       if (!hasControls && this.onEditValue && secondaryTag) {
         this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: secondaryLabel, address: secondaryTag, currentValue: refs.lastSecVal, decimals });
@@ -727,12 +1064,14 @@ export class PageRenderer {
     const refs = { style: "panelmate_stacked", valEl: b1.val, secValEl: b2.val, lastVal: 0, lastSecVal: 0, decimals };
 
     b1.box.addEventListener("click", () => {
+      if (this.editMode) return;
       this.setSelectedTemplate(tpl.id);
       if (this.onEditValue && primaryTag) {
         this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: primaryLabel, address: primaryTag, currentValue: refs.lastVal, decimals });
       }
     });
     b2.box.addEventListener("click", () => {
+      if (this.editMode) return;
       this.setSelectedTemplate(tpl.id);
       if (this.onEditValue && secondaryTag) {
         this.onEditValue({ templateId: tpl.id, title: tpl.name, sublabel: secondaryLabel, address: secondaryTag, currentValue: refs.lastSecVal, decimals });
@@ -960,7 +1299,7 @@ export class PageRenderer {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = `ctrl-${tpl.id}`;
-    btn.className = `pm-control-btn${tpl.options?.classic_clean ? " pm-btn-classic-clean" : ""}`;
+    btn.className = `pm-control-btn${tpl.options?.classic_clean ? " pm-btn-classic-clean" : ""}${tpl.options?.hide_inline_label ? " pm-hide-inline-label" : ""}`;
     btn.setAttribute(
       "aria-label",
       `${tpl.name} (${action.type}${action.address ? ` ${action.address}` : ""})`
@@ -975,7 +1314,13 @@ export class PageRenderer {
 
     const label = document.createElement("span");
     label.className = "pm-btn-label";
-    label.textContent = tpl.states?.[tpl.states.length - 1]?.label || tpl.name;
+    label.textContent = tpl.states?.[tpl.states.length - 1]?.label || tpl.name || tpl.id;
+
+    const firstSt = tpl.states?.[0];
+    if (firstSt && document.documentElement.dataset.mode !== "accessible") {
+      if (firstSt.bg) btn.style.backgroundColor = firstSt.bg;
+      if (firstSt.fg) btn.style.color = firstSt.fg;
+    }
 
     const footer = document.createElement("span");
     footer.className = "pm-btn-footer";
@@ -987,7 +1332,7 @@ export class PageRenderer {
       let holding = false;
 
       const beginHold = (e) => {
-        if (holding) return;
+        if (this.editMode || holding) return;
         holding = true;
         btn.classList.add("is-pressed", "is-holding");
         btn.setAttribute("aria-pressed", "true");
@@ -1010,6 +1355,7 @@ export class PageRenderer {
       };
 
       btn.addEventListener("pointerdown", (e) => {
+        if (this.editMode) return;
         if (e.button !== undefined && e.button !== 0) return;
         e.preventDefault();
         beginHold(e);
@@ -1021,6 +1367,7 @@ export class PageRenderer {
 
       // Accessible keyboard hold support (Space or Enter)
       btn.addEventListener("keydown", (e) => {
+        if (this.editMode) return;
         if ((e.key === " " || e.key === "Enter") && !e.repeat) {
           e.preventDefault();
           beginHold(e);
@@ -1034,6 +1381,7 @@ export class PageRenderer {
       });
     } else {
       btn.addEventListener("click", () => {
+        if (this.editMode) return;
         this.onDiscreteAction(tpl.id, action);
       });
     }
@@ -1055,10 +1403,18 @@ export class PageRenderer {
       }
 
       const data = templatesData[tplId];
-      if (!data) continue;
-      const st = data.state;
-      const val = data.value;
-      const secVal = data.secondary_value;
+      if (!data && !(this.editMode && this.editorPreviewState?.templateId === tplId)) continue;
+      let st = data?.state || null;
+      const val = data?.value;
+      const secVal = data?.secondary_value;
+
+      if (this.editMode && this.editorPreviewState?.templateId === tplId) {
+        const idx = this.editorPreviewState.index;
+        const draftSt = tpl.states?.[idx];
+        if (draftSt) {
+          st = { ...draftSt, index: idx };
+        }
+      }
 
       if (tpl.type === "indicator") {
         this._updateIndicator(root, refs, tpl, st, accessible);
@@ -1067,7 +1423,7 @@ export class PageRenderer {
       } else if (tpl.type === "bargraph") {
         this._updateBargraph(root, refs, st, val, accessible);
       } else if (tpl.type === "control_button") {
-        this._updateControlButton(root, refs, st, val, accessible);
+        this._updateControlButton(root, refs, tpl, st, val, accessible);
       }
     }
   }
@@ -1102,6 +1458,14 @@ export class PageRenderer {
       isVisText && (!label.trim() || st?.fg === "transparent");
 
     if (isHiddenVisText) {
+      if (this.editMode) {
+        root.style.visibility = "visible";
+        root.classList.add("pm-edit-ghost-vtxt");
+        root.classList.remove("pm-blink");
+        refs.label.textContent =
+          tpl.states?.find((s) => s.label && s.label.trim())?.label || tpl.name || tpl.id;
+        return;
+      }
       root.style.visibility = "hidden";
       root.classList.remove("pm-blink");
       refs.label.textContent = "";
@@ -1109,6 +1473,7 @@ export class PageRenderer {
     }
     if (isVisText) {
       root.style.visibility = "visible";
+      root.classList.remove("pm-edit-ghost-vtxt");
     }
 
     const blink = Boolean(st?.blink);
@@ -1137,6 +1502,15 @@ export class PageRenderer {
       refs.valEl.textContent = tpl.options?.hide_primary ? "" : formatNumber(val, decimals);
       refs.secValEl.textContent = tpl.options?.hide_secondary ? "" : formatNumber(secVal, decimals);
       root.classList.toggle("pm-blink", Boolean(st?.blink));
+      if (!accessible && (st?.bg || tpl.options?.custom_colors)) {
+        const bg = st?.bg || tpl.options?.bg;
+        const fg = st?.fg || tpl.options?.fg;
+        if (bg) root.style.backgroundColor = bg;
+        if (fg) {
+          refs.valEl.style.color = fg;
+          refs.secValEl.style.color = fg;
+        }
+      }
       return;
     }
 
@@ -1149,12 +1523,17 @@ export class PageRenderer {
       root.style.backgroundColor = "#000000";
       root.style.color = st?.blink ? "#ffeb3b" : "#ffffff";
       root.style.borderColor = st?.blink ? "#ff3b30" : "#ffffff";
+      if (refs.mainEl) refs.mainEl.style.backgroundColor = "#000000";
       refs.valEl.style.color = st?.blink ? "#ffeb3b" : "#00e5ff";
     } else {
-      root.style.backgroundColor = st?.bg || "#1e293b";
+      const isPixel = this.currentPage?.layout_mode === "pixel";
+      const bg = st?.bg || tpl.options?.bg || (isPixel ? "#06132e" : "#1e293b");
+      const fg = st?.fg || tpl.options?.fg || "#38bdf8";
+      if (refs.mainEl) refs.mainEl.style.backgroundColor = bg;
+      root.style.backgroundColor = isPixel ? "transparent" : bg;
       root.style.color = "#f8fafc";
       root.style.borderColor = st?.blink ? "#facc15" : "#4c6ea8";
-      refs.valEl.style.color = st?.fg || "#38bdf8";
+      refs.valEl.style.color = fg;
     }
   }
 
@@ -1189,9 +1568,9 @@ export class PageRenderer {
     }
   }
 
-  _updateControlButton(root, refs, st, val, accessible) {
+  _updateControlButton(root, refs, tpl, st, val, accessible) {
     if (st) {
-      refs.label.textContent = st.label || root.dataset.templateId;
+      refs.label.textContent = (st.label && st.label.trim()) ? st.label : (tpl?.name || root.dataset.templateId);
       root.classList.toggle("pm-blink", Boolean(st.blink));
       if (accessible) {
         root.style.backgroundColor = "#0a0a0a";

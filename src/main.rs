@@ -392,4 +392,177 @@ mod integration_tests {
         srv.stop();
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn end_to_end_web_editor_save_pin_and_backup_restore() {
+        let dir = env::temp_dir().join(format!("panelmate_hmi_edit_{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+        let cfg_json = r#"{"project_file":"project.json","read_only":true,"setup_pin":"4321","driver":{"type":"mock","mock":{"simulate_process":true}}}"#;
+        fs::write(&cfg_path, cfg_json).unwrap();
+        let sample_bytes = include_bytes!("../sample_project.json");
+        fs::write(dir.join("project.json"), sample_bytes).unwrap();
+
+        let ctx = ServerContext::initialize(dir.clone(), cfg_path, None).unwrap();
+        let srv = RunningServer::start(ctx, "127.0.0.1", 0).unwrap();
+        let port = srv.port;
+
+        // 1. Embedded editor.js is served directly from binary
+        let (st_js, js_body) = http_request(port, "GET", "/static/js/editor.js", &[], &[]);
+        assert_eq!(st_js, 200);
+        assert!(js_body.contains("export class HMIEditor"));
+
+        // 2. Fetch project and mutate button label/color/tag + add expression alarm + message entry
+        let (st_get, orig_body) = http_request(port, "GET", "/api/project", &[], &[]);
+        assert_eq!(st_get, 200);
+        let mut proj = JsonValue::parse(&orig_body).unwrap();
+        let orig_name = proj
+            .get("pages")
+            .and_then(|p| p.as_array())
+            .and_then(|a| a.first())
+            .and_then(|p| p.get_str("title"))
+            .unwrap()
+            .to_string();
+        if let JsonValue::Object(ref mut root) = proj {
+            if let Some(JsonValue::Array(ref mut pages)) = root.get_mut("pages") {
+                if let Some(JsonValue::Object(ref mut p0)) = pages.first_mut() {
+                    p0.insert("title".to_string(), JsonValue::from("Edited Screen"));
+                    p0.insert("background_color".to_string(), JsonValue::from("#123456"));
+                    if let Some(JsonValue::Array(ref mut tpls)) = p0.get_mut("templates") {
+                        tpls.push(JsonValue::from_pairs([
+                            ("id", JsonValue::from("custom_btn_1")),
+                            ("type", JsonValue::from("control_button")),
+                            ("name", JsonValue::from("CUSTOM START")),
+                            ("x", JsonValue::Int(0)),
+                            ("y", JsonValue::Int(0)),
+                            ("w", JsonValue::Int(3)),
+                            ("h", JsonValue::Int(1)),
+                            ("z_index", JsonValue::Int(50)),
+                            ("tags", JsonValue::Array(vec![])),
+                            ("value_expression", JsonValue::Null),
+                            (
+                                "states",
+                                JsonValue::Array(vec![JsonValue::from_pairs([
+                                    ("expression", JsonValue::from("true")),
+                                    ("label", JsonValue::from("CUSTOM START")),
+                                    ("message_id", JsonValue::Null),
+                                    ("fg", JsonValue::from("#ffffff")),
+                                    ("bg", JsonValue::from("#dc2626")),
+                                    ("blink", JsonValue::Bool(false)),
+                                ])]),
+                            ),
+                            (
+                                "action",
+                                JsonValue::from_pairs([
+                                    ("type", JsonValue::from("TOGGLE")),
+                                    ("address", JsonValue::from("N7:55/0")),
+                                    ("value", JsonValue::Int(1)),
+                                    ("press_value", JsonValue::Int(1)),
+                                    ("release_value", JsonValue::Int(0)),
+                                    ("target_page", JsonValue::Null),
+                                    ("confirm", JsonValue::Bool(false)),
+                                ]),
+                            ),
+                            ("options", JsonValue::object()),
+                        ]));
+                    }
+                }
+            }
+            if let Some(JsonValue::Array(ref mut alarms)) = root.get_mut("alarms") {
+                alarms.push(JsonValue::from_pairs([
+                    ("id", JsonValue::from("ALM_EDIT_1")),
+                    ("code", JsonValue::Int(999)),
+                    ("priority", JsonValue::from("critical")),
+                    ("expression", JsonValue::from("N7:77 == 1")),
+                    ("message_id", JsonValue::Null),
+                    ("text", JsonValue::from("EDITED ALARM")),
+                    ("tags", JsonValue::Array(vec![])),
+                ]));
+            }
+            if let Some(JsonValue::Object(ref mut msgs)) = root.get_mut("messages") {
+                msgs.insert("999".to_string(), JsonValue::from("EDITED MSG TEXT"));
+            }
+            if let Some(JsonValue::Object(ref mut styles)) = root.get_mut("message_styles") {
+                styles.insert(
+                    "999".to_string(),
+                    JsonValue::from_pairs([
+                        ("bg", JsonValue::from("#dc2626")),
+                        ("fg", JsonValue::from("#facc15")),
+                    ]),
+                );
+            }
+        }
+        let edited_json = proj.to_json_string();
+
+        // 3. Unauthorized POST /api/project returns 403
+        let (st_unauth, _) = http_request(
+            port,
+            "POST",
+            "/api/project",
+            &[("Content-Type", "application/json")],
+            edited_json.as_bytes(),
+        );
+        assert_eq!(st_unauth, 403);
+
+        // 4. Authorized POST /api/project succeeds, backs up project.backup.json, and hot-reloads
+        let (st_save, save_body) = http_request(
+            port,
+            "POST",
+            "/api/project",
+            &[("Content-Type", "application/json"), ("X-Setup-Pin", "4321")],
+            edited_json.as_bytes(),
+        );
+        assert_eq!(st_save, 200);
+        let save_json = JsonValue::parse(&save_body).unwrap();
+        assert_eq!(save_json.get_bool("ok"), Some(true));
+        assert_eq!(save_json.get_bool("has_project_backup"), Some(true));
+        assert!(dir.join("project.backup.json").exists());
+
+        // 5. Confirm persisted changes & newly extracted alarm tag in polled_tags
+        let (st_get2, body2) = http_request(port, "GET", "/api/project", &[], &[]);
+        assert_eq!(st_get2, 200);
+        let saved_proj = JsonValue::parse(&body2).unwrap();
+        let saved_p0 = saved_proj.get("pages").unwrap().as_array().unwrap()[0].clone();
+        assert_eq!(saved_p0.get_str("title"), Some("Edited Screen"));
+        assert_eq!(saved_p0.get_str("background_color"), Some("#123456"));
+        assert_eq!(
+            saved_proj.get("messages").unwrap().get_str("999"),
+            Some("EDITED MSG TEXT")
+        );
+
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let (st_h, h_body) = http_request(port, "GET", "/api/health", &[], &[]);
+        assert_eq!(st_h, 200);
+        let h_json = JsonValue::parse(&h_body).unwrap();
+        let polled = h_json.get("polled_tags").unwrap().as_array().unwrap();
+        assert!(
+            polled.iter().any(|v| v.as_str() == Some("N7:77")),
+            "expected newly added alarm tag N7:77 to be polled after live hot-reload"
+        );
+
+        // 6. Restore backup returns original project cleanly
+        let (st_rst, rst_body) = http_request(
+            port,
+            "POST",
+            "/api/project/restore-backup",
+            &[("X-Setup-Pin", "4321")],
+            &[],
+        );
+        assert_eq!(st_rst, 200);
+        assert_eq!(JsonValue::parse(&rst_body).unwrap().get_bool("ok"), Some(true));
+        let (_, body3) = http_request(port, "GET", "/api/project", &[], &[]);
+        let restored = JsonValue::parse(&body3).unwrap();
+        let restored_title = restored
+            .get("pages")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .get_str("title")
+            .unwrap();
+        assert_eq!(restored_title, orig_name);
+
+        srv.stop();
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
