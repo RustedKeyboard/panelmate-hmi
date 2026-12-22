@@ -4,6 +4,7 @@
 
 import { HMIWebSocketClient } from "./ws-client.js";
 import { PageRenderer } from "./renderer.js";
+import { HMIEditor } from "./editor.js";
 
 const FONT_SCALES = [90, 100, 115, 130, 145];
 
@@ -11,6 +12,9 @@ const state = {
   project: null,
   currentPageId: null,
   driverType: "unknown",
+  readOnly: false,
+  pinRequired: false,
+  hasProjectBackup: false,
   lastPayload: null,
   drawerOpen: false,
   activeDiagTab: "alarms",
@@ -97,10 +101,16 @@ function stepFontScale(delta) {
 
 // ---------- Page Navigation ----------
 const pageHistory = [];
+let editor = null;
+
+function activeProject() {
+  return editor?.active && editor.draftProject ? editor.draftProject : state.project;
+}
 
 function selectPage(pageId, notifyServer = true, pushHistory = true) {
-  if (!state.project) return;
-  const page = state.project.pages.find((p) => p.id === pageId) || state.project.pages[0];
+  const proj = activeProject();
+  if (!proj) return;
+  const page = proj.pages.find((p) => p.id === pageId) || proj.pages[0];
   if (!page) return;
 
   if (pushHistory && state.currentPageId && state.currentPageId !== page.id) {
@@ -123,22 +133,27 @@ function selectPage(pageId, notifyServer = true, pushHistory = true) {
   if (state.lastPayload && state.lastPayload.page_id === page.id) {
     renderer.applyStateUpdate(state.lastPayload);
   }
+  if (editor?.active) {
+    editor.onPageChanged();
+  }
 }
 
 function goPrevPage() {
+  const proj = activeProject();
   if (pageHistory.length > 0) {
     const prevId = pageHistory.pop();
     selectPage(prevId, true, false);
-  } else if (state.project && state.project.pages.length > 0) {
-    const defId = state.project.metadata?.default_page_id || state.project.pages[0].id;
+  } else if (proj && proj.pages.length > 0) {
+    const defId = proj.metadata?.default_page_id || proj.pages[0].id;
     selectPage(defId, true, false);
   }
 }
 
 function renderPageTabs() {
-  if (!state.project) return;
+  const proj = activeProject();
+  if (!proj) return;
   dom.pageTabs.innerHTML = "";
-  for (const page of state.project.pages) {
+  for (const page of proj.pages) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.role = "tab";
@@ -367,12 +382,43 @@ const renderer = new PageRenderer({
     showToast("Alarm acknowledged");
   },
   onEditValue: (editCtx) => {
+    if (editor?.active) return;
     if (state.readOnly) {
       showToast("Read-Only Shadow Mode: PLC writes are disabled", "warn");
       return;
     }
     openKeypad(editCtx);
   },
+  onEditorSelect: (sel) => {
+    if (editor?.active) editor.handleCanvasSelect(sel);
+  },
+  onEditorGeometryChange: (evt) => {
+    if (editor?.active) editor.handleGeometryChange(evt);
+  },
+});
+
+editor = new HMIEditor({
+  shellEl: document.getElementById("hmi-shell"),
+  btnToggleEl: document.getElementById("btn-edit-mode"),
+  toolbarEl: document.getElementById("editor-toolbar"),
+  sidebarEl: document.getElementById("editor-sidebar"),
+  datalistEl: document.getElementById("editor-known-tags"),
+  alarmsModalEl: document.getElementById("alarms-editor-modal"),
+  pinModalEl: document.getElementById("editor-pin-modal"),
+  renderer,
+  getState: () => state,
+  onProjectCommitted: (savedProject, hasBackup) => {
+    state.project = savedProject;
+    state.hasProjectBackup = hasBackup;
+    dom.projectTitle.textContent = savedProject?.metadata?.name || "PanelMate Open HMI";
+    renderPageTabs();
+  },
+  onSelectPage: (pageId, notifyServer = false, pushHistory = false) => {
+    selectPage(pageId, notifyServer, pushHistory);
+  },
+  onRenderTabs: () => renderPageTabs(),
+  onToast: showToast,
+  onReleaseHolds: () => wsClient.releaseAllMomentary(),
 });
 
 const wsClient = new HMIWebSocketClient({
@@ -384,6 +430,8 @@ const wsClient = new HMIWebSocketClient({
     state.project = msg.project;
     state.driverType = msg.driver_type || "unknown";
     state.readOnly = Boolean(msg.read_only);
+    state.pinRequired = Boolean(msg.pin_required);
+    state.hasProjectBackup = Boolean(msg.has_project_backup);
     dom.projectTitle.textContent = msg.project?.metadata?.name || "PanelMate Open HMI";
     dom.driverPill.textContent = `DRIVER: ${state.driverType.toUpperCase()}`;
 
@@ -394,6 +442,12 @@ const wsClient = new HMIWebSocketClient({
 
     const isMock = state.driverType === "mock";
     dom.tabSimBtn.classList.toggle("hidden", !isMock);
+
+    if (editor?.active) {
+      editor._syncToolbarState();
+      wsClient.subscribePage(state.currentPageId || msg.project?.metadata?.default_page_id || msg.project?.pages?.[0]?.id);
+      return;
+    }
 
     const startPage = state.currentPageId || msg.project?.metadata?.default_page_id || msg.project?.pages?.[0]?.id;
     selectPage(startPage, Boolean(state.currentPageId));
@@ -506,11 +560,12 @@ window.addEventListener("keydown", (e) => {
   } else if (e.altKey && e.key.toLowerCase() === "l") {
     e.preventDefault();
     setDrawerOpen(!state.drawerOpen);
-  } else if (e.altKey && /^[1-9]$/.test(e.key) && state.project) {
+  } else if (e.altKey && /^[1-9]$/.test(e.key)) {
+    const proj = activeProject();
     const idx = Number(e.key) - 1;
-    if (state.project.pages[idx]) {
+    if (proj?.pages?.[idx]) {
       e.preventDefault();
-      selectPage(state.project.pages[idx].id, true);
+      selectPage(proj.pages[idx].id, true);
     }
   } else if (e.key === "Escape" && state.drawerOpen) {
     setDrawerOpen(false);

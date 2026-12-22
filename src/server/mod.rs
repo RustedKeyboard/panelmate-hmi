@@ -92,6 +92,14 @@ impl ServerContext {
         Arc::clone(&self.runtime.read().unwrap())
     }
 
+    pub fn backup_project_path(&self) -> PathBuf {
+        self.data_dir.join("project.backup.json")
+    }
+
+    pub fn has_project_backup(&self) -> bool {
+        self.backup_project_path().exists()
+    }
+
     pub fn reload(&self, new_cfg: RuntimeConfig, project_override: Option<ProjectSchema>) -> Result<(), String> {
         let old = self.current();
         let new_rt = build_active_runtime(new_cfg, &self.data_dir, project_override)?;
@@ -102,6 +110,123 @@ impl ServerContext {
         // Notify existing HMI browser tabs to reload seamlessly, then cleanly shut down old runtime
         old.poller.broadcast_raw(r#"{"type":"reload"}"#);
         old.shutdown();
+        Ok(())
+    }
+
+    /// Persist an edited `ProjectSchema` to `project.json` (with rolling `project.backup.json`)
+    /// and hot-swap `DemandPoller` + `MomentaryWatchdog` while keeping the live PLC driver connected.
+    pub fn save_and_reload_project(
+        &self,
+        mut new_project: ProjectSchema,
+        create_backup: bool,
+    ) -> Result<(), String> {
+        if new_project.pages.is_empty() {
+            return Err("Project must contain at least one page.".to_string());
+        }
+        new_project.sync_extracted_tags()?;
+        if !new_project
+            .pages
+            .iter()
+            .any(|p| p.id == new_project.metadata.default_page_id)
+        {
+            new_project.metadata.default_page_id = new_project.pages[0].id.clone();
+        }
+        fs::create_dir_all(&self.data_dir)
+            .map_err(|e| format!("Failed to create data dir {}: {}", self.data_dir.display(), e))?;
+
+        let old = self.current();
+        let project_path = self.data_dir.join("project.json");
+        if create_backup {
+            let old_proj_path = resolve_relative(&old.config.project_file, &self.data_dir);
+            let bak_path = self.backup_project_path();
+            if old_proj_path.exists() {
+                let _ = fs::copy(&old_proj_path, &bak_path);
+            } else if !old.setup_required && !old.project.pages.is_empty() {
+                let _ = fs::write(&bak_path, old.project.to_json().to_pretty_string().as_bytes());
+            }
+        }
+
+        let tmp = self.data_dir.join("project.json.tmp");
+        let json_text = new_project.to_json().to_pretty_string();
+        fs::write(&tmp, json_text.as_bytes())
+            .map_err(|e| format!("Failed writing {}: {}", tmp.display(), e))?;
+        #[cfg(target_os = "windows")]
+        if project_path.exists() {
+            let _ = fs::remove_file(&project_path);
+        }
+        fs::rename(&tmp, &project_path)
+            .map_err(|e| format!("Failed saving {}: {}", project_path.display(), e))?;
+
+        let mut new_cfg = old.config.clone();
+        if new_cfg.project_file != "project.json" {
+            new_cfg.project_file = "project.json".to_string();
+            let _ = save_config(&new_cfg, &self.config_path);
+        }
+
+        if old.setup_required {
+            return self.reload(new_cfg, Some(new_project));
+        }
+
+        // Zero-disconnect swap: keep existing live PlcDriver connection & cached RawTag handles open.
+        let driver = Arc::clone(&old.driver);
+        let logger = Arc::clone(&old.logger);
+        let project = Arc::new(new_project);
+        let poller = Arc::new(
+            DemandPoller::new(
+                Arc::clone(&project),
+                Arc::clone(&driver),
+                Arc::clone(&logger),
+                new_cfg.polling.interval_ms,
+                new_cfg.polling.reconnect_delay_ms,
+            )
+            .with_page_registers(
+                new_cfg.page_change_to_plc.as_deref(),
+                new_cfg.page_change_from_plc.as_deref(),
+            ),
+        );
+
+        let poller_weak = Arc::downgrade(&poller);
+        let on_force_release: ForceReleaseCallback = Arc::new(move |cid, addr, detail| {
+            if let Some(p) = poller_weak.upgrade() {
+                let msg = JsonValue::from_pairs([
+                    ("type", JsonValue::from("watchdog_release")),
+                    ("address", JsonValue::from(addr)),
+                    ("detail", JsonValue::from(detail)),
+                ])
+                .to_json_string();
+                p.send_to_client(cid, &msg);
+            }
+        });
+
+        let watchdog = Arc::new(MomentaryWatchdog::new(
+            Arc::clone(&driver),
+            Arc::clone(&logger),
+            new_cfg.watchdog.momentary_timeout_ms,
+            new_cfg.watchdog.check_interval_ms,
+            Some(on_force_release),
+        ));
+
+        poller.trigger_poll();
+        poller.start();
+        watchdog.start();
+
+        {
+            let mut slot = self.runtime.write().unwrap();
+            *slot = Arc::new(ActiveRuntime {
+                config: new_cfg,
+                project,
+                driver,
+                logger,
+                poller,
+                watchdog,
+                setup_required: false,
+            });
+        }
+
+        // Broadcast before stopping old poller so clients reconnect seamlessly to the new runtime.
+        old.poller.broadcast_raw(r#"{"type":"project_reload"}"#);
+        old.watchdog.stop();
+        old.poller.stop();
         Ok(())
     }
 
@@ -448,6 +573,173 @@ fn handle_connection(mut stream: TcpStream, ctx: Arc<ServerContext>) {
             write_json(&mut stream, "200 OK", &rt.project.to_json());
         }
 
+        ("POST", "/api/project") => {
+            if let Err(err_json) = check_setup_pin(&rt, &req) {
+                write_json(&mut stream, "403 Forbidden", &err_json);
+                return;
+            }
+            let body_str = String::from_utf8_lossy(&req.body);
+            let parsed = match JsonValue::parse(&body_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    write_json(
+                        &mut stream,
+                        "400 Bad Request",
+                        &JsonValue::from_pairs([
+                            ("ok", JsonValue::Bool(false)),
+                            ("error", JsonValue::String(e)),
+                        ]),
+                    );
+                    return;
+                }
+            };
+            let proj = match ProjectSchema::from_json(&parsed) {
+                Ok(p) => p,
+                Err(e) => {
+                    write_json(
+                        &mut stream,
+                        "400 Bad Request",
+                        &JsonValue::from_pairs([
+                            ("ok", JsonValue::Bool(false)),
+                            ("error", JsonValue::String(e)),
+                        ]),
+                    );
+                    return;
+                }
+            };
+            if let Err(e) = ctx.save_and_reload_project(proj, true) {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    &JsonValue::from_pairs([
+                        ("ok", JsonValue::Bool(false)),
+                        ("error", JsonValue::String(e)),
+                    ]),
+                );
+                return;
+            }
+            let updated = ctx.current();
+            updated.logger.log_operator_action(
+                "web-editor",
+                None,
+                None,
+                "PROJECT_EDIT_SAVE",
+                None,
+                None,
+                true,
+                "Updated project.json from web editor",
+            );
+            write_json(
+                &mut stream,
+                "200 OK",
+                &JsonValue::from_pairs([
+                    ("ok", JsonValue::Bool(true)),
+                    ("has_project_backup", JsonValue::Bool(ctx.has_project_backup())),
+                    ("pages", JsonValue::Int(updated.project.pages.len() as i64)),
+                    (
+                        "templates",
+                        JsonValue::Int(updated.project.total_templates() as i64),
+                    ),
+                    ("alarms", JsonValue::Int(updated.project.alarms.len() as i64)),
+                    (
+                        "messages",
+                        JsonValue::Int(updated.project.messages.len() as i64),
+                    ),
+                ]),
+            );
+        }
+
+        ("POST", "/api/project/restore-backup") => {
+            if let Err(err_json) = check_setup_pin(&rt, &req) {
+                write_json(&mut stream, "403 Forbidden", &err_json);
+                return;
+            }
+            let bak_path = ctx.backup_project_path();
+            if !bak_path.exists() {
+                write_json(
+                    &mut stream,
+                    "404 Not Found",
+                    &JsonValue::from_pairs([
+                        ("ok", JsonValue::Bool(false)),
+                        ("error", JsonValue::from("No project backup found.")),
+                    ]),
+                );
+                return;
+            }
+            let raw = match fs::read_to_string(&bak_path) {
+                Ok(s) => s,
+                Err(e) => {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &JsonValue::from_pairs([
+                            ("ok", JsonValue::Bool(false)),
+                            ("error", JsonValue::String(format!("Failed reading backup: {}", e))),
+                        ]),
+                    );
+                    return;
+                }
+            };
+            let parsed = match JsonValue::parse(&raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &JsonValue::from_pairs([
+                            ("ok", JsonValue::Bool(false)),
+                            ("error", JsonValue::String(e)),
+                        ]),
+                    );
+                    return;
+                }
+            };
+            let proj = match ProjectSchema::from_json(&parsed) {
+                Ok(p) => p,
+                Err(e) => {
+                    write_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &JsonValue::from_pairs([
+                            ("ok", JsonValue::Bool(false)),
+                            ("error", JsonValue::String(e)),
+                        ]),
+                    );
+                    return;
+                }
+            };
+            if let Err(e) = ctx.save_and_reload_project(proj, false) {
+                write_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    &JsonValue::from_pairs([
+                        ("ok", JsonValue::Bool(false)),
+                        ("error", JsonValue::String(e)),
+                    ]),
+                );
+                return;
+            }
+            let updated = ctx.current();
+            updated.logger.log_operator_action(
+                "web-editor",
+                None,
+                None,
+                "PROJECT_RESTORE_BACKUP",
+                None,
+                None,
+                true,
+                "Restored project.backup.json",
+            );
+            write_json(
+                &mut stream,
+                "200 OK",
+                &JsonValue::from_pairs([
+                    ("ok", JsonValue::Bool(true)),
+                    ("has_project_backup", JsonValue::Bool(ctx.has_project_backup())),
+                ]),
+            );
+        }
+
         ("GET", "/api/logs/alarms") => {
             let limit = req
                 .query
@@ -582,6 +874,7 @@ fn handle_connection(mut stream: TcpStream, ctx: Arc<ServerContext>) {
             let resp = JsonValue::from_pairs([
                 ("setup_required", JsonValue::Bool(rt.setup_required)),
                 ("pin_required", JsonValue::Bool(!rt.config.setup_pin.is_empty())),
+                ("has_project_backup", JsonValue::Bool(ctx.has_project_backup())),
                 ("data_dir", JsonValue::from(ctx.data_dir.to_string_lossy().as_ref())),
                 ("dhrio_backend", JsonValue::from(compiled_dhrio_backend())),
                 ("config", rt.config.to_json(false)),
@@ -841,6 +1134,8 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
         ("driver_type", JsonValue::from(rt.driver.driver_name())),
         ("read_only", JsonValue::Bool(rt.config.read_only)),
         ("setup_required", JsonValue::Bool(rt.setup_required)),
+        ("pin_required", JsonValue::Bool(!rt.config.setup_pin.is_empty())),
+        ("has_project_backup", JsonValue::Bool(ctx.has_project_backup())),
         (
             "watchdog_timeout_ms",
             JsonValue::Int(rt.config.watchdog.momentary_timeout_ms as i64),

@@ -164,7 +164,7 @@ def create_app(
 
     app = FastAPI(
         title="PanelMate Open HMI Runtime",
-        version="0.3.6",
+        version="0.3.7",
         description="Accessible shop-floor HMI runtime emulating PanelMate Power Pro configurations.",
         lifespan=lifespan,
     )
@@ -180,6 +180,113 @@ def create_app(
     async def get_project() -> dict[str, Any]:
         ctx: HMIRuntimeContext = app.state.hmi
         return ctx.project.model_dump()
+
+    async def _apply_project_py(ctx: HMIRuntimeContext, project: ProjectSchema, create_backup: bool) -> None:
+        from .engine.evaluator import extract_tags
+        from .engine.poller import ActiveAlarmState
+
+        if not project.pages:
+            raise HTTPException(status_code=400, detail="Project must contain at least one page.")
+        for alarm in project.alarms:
+            seen: list[str] = []
+            for raw in list(alarm.tags) + list(extract_tags(alarm.expression)):
+                up = raw.strip().upper()
+                if up and up not in seen:
+                    seen.append(up)
+            alarm.tags = seen
+        for page in project.pages:
+            for tpl in page.templates:
+                seen = []
+                for raw in list(tpl.tags):
+                    up = raw.strip().upper()
+                    if up and up not in seen:
+                        seen.append(up)
+                if tpl.value_expression:
+                    for raw in extract_tags(tpl.value_expression):
+                        up = raw.strip().upper()
+                        if up and up not in seen:
+                            seen.append(up)
+                sec = (tpl.options or {}).get("secondary_value_expression")
+                if isinstance(sec, str) and sec:
+                    for raw in extract_tags(sec):
+                        up = raw.strip().upper()
+                        if up and up not in seen:
+                            seen.append(up)
+                for st in tpl.states:
+                    for raw in extract_tags(st.expression):
+                        up = raw.strip().upper()
+                        if up and up not in seen:
+                            seen.append(up)
+                for ctrl in (tpl.options or {}).get("controls") or []:
+                    if isinstance(ctrl, dict) and isinstance(ctrl.get("address"), str):
+                        for raw in extract_tags(ctrl["address"]):
+                            up = raw.strip().upper()
+                            if up and up not in seen:
+                                seen.append(up)
+                if tpl.action and tpl.action.address and tpl.action.type.upper() == "TOGGLE":
+                    up = tpl.action.address.strip().upper()
+                    if up and up not in seen:
+                        seen.append(up)
+                tpl.tags = seen
+
+        proj_path = Path(ctx.config.project_file)
+        if not proj_path.is_absolute():
+            proj_path = Path.cwd() / proj_path
+        bak_path = proj_path.parent / "project.backup.json"
+        if create_backup and proj_path.exists():
+            bak_path.write_text(proj_path.read_text(encoding="utf-8"), encoding="utf-8")
+        proj_path.write_text(json.dumps(project.model_dump(), indent=2), encoding="utf-8")
+
+        ctx.project = project
+        ctx.poller.project = project
+        ctx.poller._build_tag_index()
+        ctx.poller._alarm_states = {
+            alarm.id: ActiveAlarmState(
+                alarm_id=alarm.id,
+                code=alarm.code,
+                priority=alarm.priority,
+                text=project.resolve_message(alarm.message_id, alarm.text),
+            )
+            for alarm in project.alarms
+        }
+        for ws in list(ctx.client_sockets.values()):
+            try:
+                await ws.send_json({"type": "project_reload"})
+            except Exception:
+                pass
+
+    @app.post("/api/project")
+    async def save_project(payload: dict[str, Any]) -> dict[str, Any]:
+        ctx: HMIRuntimeContext = app.state.hmi
+        try:
+            project = ProjectSchema.model_validate(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await _apply_project_py(ctx, project, create_backup=True)
+        return {
+            "ok": True,
+            "has_project_backup": True,
+            "pages": len(project.pages),
+            "alarms": len(project.alarms),
+            "messages": len(project.messages),
+        }
+
+    @app.post("/api/project/restore-backup")
+    async def restore_project_backup() -> dict[str, Any]:
+        ctx: HMIRuntimeContext = app.state.hmi
+        proj_path = Path(ctx.config.project_file)
+        if not proj_path.is_absolute():
+            proj_path = Path.cwd() / proj_path
+        bak_path = proj_path.parent / "project.backup.json"
+        if not bak_path.exists():
+            raise HTTPException(status_code=404, detail="No project backup found.")
+        try:
+            raw = json.loads(bak_path.read_text(encoding="utf-8"))
+            project = ProjectSchema.model_validate(raw)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        await _apply_project_py(ctx, project, create_backup=False)
+        return {"ok": True, "has_project_backup": bak_path.exists()}
 
     @app.get("/api/health")
     async def get_health() -> dict[str, Any]:
