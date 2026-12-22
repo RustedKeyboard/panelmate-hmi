@@ -401,8 +401,8 @@ mod integration_tests {
         let cfg_path = dir.join("config.json");
         let cfg_json = r#"{"project_file":"project.json","read_only":true,"setup_pin":"4321","driver":{"type":"mock","mock":{"simulate_process":true}}}"#;
         fs::write(&cfg_path, cfg_json).unwrap();
-        let sample_bytes = fs::read("sample_project.json").unwrap();
-        fs::write(dir.join("project.json"), &sample_bytes).unwrap();
+        let sample_bytes = include_bytes!("../sample_project.json");
+        fs::write(dir.join("project.json"), sample_bytes).unwrap();
 
         let ctx = ServerContext::initialize(dir.clone(), cfg_path, None).unwrap();
         let srv = RunningServer::start(ctx, "127.0.0.1", 0).unwrap();
