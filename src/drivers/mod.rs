@@ -1,7 +1,6 @@
 //! Abstract PLC driver trait, shared 1756-DHRIO route resolution, and driver factory.
 
 pub mod dhrio_pccc;
-#[cfg(feature = "libplctag")]
 pub mod libplctag_driver;
 pub mod mock;
 
@@ -68,16 +67,35 @@ pub struct ResolvedDhrioRoute {
     pub plc_type: String, // "plc5" or "slc500"
     pub display_path: String,
     pub libplctag_path: String,
+    /// Optional read-only probe address for connect/diagnostics (defaults to `"S2:0"`).
+    pub probe_address: Option<String>,
 }
 
-/// Convert an Allen-Bradley DH+ node ID (octal 0..77 or decimal 0..63) into decimal `0..=63`.
+/// Convert an Allen-Bradley DH+ node ID (octal `0..77` or decimal `0..63`) into decimal `0..=63`.
+///
+/// When `octal` is `true`, bare digits are parsed in base-8 (e.g. `"21"` -> `17`, `"22"` -> `18`,
+/// `"23"` -> `19`). When `octal` is `false`, bare digits are parsed in base-10.
+///
+/// Explicit radix prefixes override the `octal` flag:
+/// - `0o` / `0O` (e.g. `"0o21"` -> `17`) always parses as octal.
+/// - `dec:` / `d:` (case-insensitive, e.g. `"dec:17"`) always parses as decimal.
 pub fn parse_dhplus_node(raw: &str, octal: bool) -> Result<u8, String> {
     let trimmed = raw.trim();
-    let radix = if octal { 8 } else { 10 };
-    let val = u32::from_str_radix(trimmed, radix).map_err(|_| {
+    let lower = trimmed.to_ascii_lowercase();
+    let (digits, effective_octal) = if let Some(rest) = lower.strip_prefix("0o") {
+        (rest, true)
+    } else if let Some(rest) = lower.strip_prefix("dec:") {
+        (rest, false)
+    } else if let Some(rest) = lower.strip_prefix("d:") {
+        (rest, false)
+    } else {
+        (trimmed, octal)
+    };
+    let radix = if effective_octal { 8 } else { 10 };
+    let val = u32::from_str_radix(digits, radix).map_err(|_| {
         format!(
             "Invalid {} DH+ node address '{}'",
-            if octal { "octal" } else { "decimal" },
+            if effective_octal { "octal" } else { "decimal" },
             raw
         )
     })?;
@@ -101,11 +119,20 @@ pub fn split_host_port(raw: &str) -> (String, u16) {
     (s.to_string(), 44818)
 }
 
-/// Parse a CIP path string like `192.168.1.10/bp/3/dhrio-a/2` or `192.168.1.10/bp/3/a/2`.
+/// Parse a CIP path string like `192.168.1.10/bp/3/dhrio-a/21` or `192.168.1.10/bp/3/a/0o21`.
+///
+/// The trailing `<node>` segment is interpreted according to `node_is_octal`:
+/// - `true`: octal DH+ station (`0..77`, e.g. `21` -> decimal `17`, `22` -> `18`, `23` -> `19`).
+/// - `false`: decimal DH+ station (`0..63`).
+///
+/// Explicit prefixes (`0o` for octal, `dec:` / `d:` for decimal) on the node segment always
+/// override `node_is_octal`. Both `display_path` and `libplctag_path` emit the resolved decimal
+/// DH+ node value required on the wire by CIP / `libplctag`.
 pub fn parse_dhrio_path_string(
     alias: &str,
     path: &str,
     plc_type: &str,
+    node_is_octal: bool,
 ) -> Result<ResolvedDhrioRoute, String> {
     let parts: Vec<&str> = path.trim().split('/').filter(|p| !p.is_empty()).collect();
     if parts.len() < 5 {
@@ -129,12 +156,13 @@ pub fn parse_dhrio_path_string(
             ))
         }
     };
-    let dhplus_node_dec = parse_dhplus_node(parts[4], false)?;
+    let dhplus_node_dec = parse_dhplus_node(parts[4], node_is_octal)?;
     let display_path = format!(
         "{}/bp/{}/dhrio-{}/{}",
         parts[0], dhrio_slot, channel_name, dhplus_node_dec
     );
-    let libplctag_path = format!("1,{},{},{}", dhrio_slot, channel_port, dhplus_node_dec);
+    let dhp_ch = channel_name.to_ascii_uppercase();
+    let libplctag_path = format!("1,{},{}:{}", dhrio_slot, dhp_ch, dhplus_node_dec);
     Ok(ResolvedDhrioRoute {
         alias: alias.to_uppercase(),
         gateway_ip,
@@ -146,6 +174,7 @@ pub fn parse_dhrio_path_string(
         plc_type: plc_type.to_lowercase(),
         display_path,
         libplctag_path,
+        probe_address: None,
     })
 }
 
@@ -162,8 +191,15 @@ pub fn resolve_dhrio_routes(
             } else {
                 rcfg.plc_type.to_lowercase()
             };
+            let octal = rcfg.dhplus_node_octal.unwrap_or(cfg.dhplus_nodes_octal);
+            let probe_address = rcfg
+                .probe_address
+                .clone()
+                .or_else(|| cfg.probe_address.clone());
             let route = if let Some(ref custom_path) = rcfg.path {
-                parse_dhrio_path_string(&alias, custom_path, &ptype)?
+                let mut r = parse_dhrio_path_string(&alias, custom_path, &ptype, octal)?;
+                r.probe_address = probe_address;
+                r
             } else {
                 let gw = cfg.gateway_ip.as_deref().ok_or_else(|| {
                     format!("PLC route '{}' requires 'gateway_ip' or explicit 'path'", alias)
@@ -183,12 +219,12 @@ pub fn resolve_dhrio_routes(
                     "b" | "dhrio-b" | "3" => (3u8, "b".to_string()),
                     _ => return Err(format!("1756-DHRIO channel must be 'a' or 'b', got '{}'", ch)),
                 };
-                let octal = rcfg.dhplus_node_octal.unwrap_or(cfg.dhplus_nodes_octal);
                 let node_dec = parse_dhplus_node(node_str, octal)?;
                 let (gateway_ip, gateway_port) = split_host_port(gw);
                 let display_path =
                     format!("{}/bp/{}/dhrio-{}/{}", gw.trim(), slot, channel_name, node_dec);
-                let libplctag_path = format!("1,{},{},{}", slot, channel_port, node_dec);
+                let dhp_ch = channel_name.to_ascii_uppercase();
+                let libplctag_path = format!("1,{},{}:{}", slot, dhp_ch, node_dec);
                 ResolvedDhrioRoute {
                     alias: alias.clone(),
                     gateway_ip,
@@ -200,6 +236,7 @@ pub fn resolve_dhrio_routes(
                     plc_type: ptype,
                     display_path,
                     libplctag_path,
+                    probe_address,
                 }
             };
             routes.insert(alias, route);
@@ -223,7 +260,13 @@ pub fn resolve_dhrio_routes(
         } else {
             cfg.default_plc.trim().to_uppercase()
         };
-        let route = parse_dhrio_path_string(&default_alias, &cfg.path, &cfg.plc_type)?;
+        let mut route = parse_dhrio_path_string(
+            &default_alias,
+            &cfg.path,
+            &cfg.plc_type,
+            cfg.dhplus_nodes_octal,
+        )?;
+        route.probe_address = cfg.probe_address.clone();
         routes.insert(default_alias.clone(), route);
         Ok((routes, default_alias))
     }
@@ -282,10 +325,15 @@ pub fn create_driver(cfg: &DriverConfig, read_only: bool) -> Result<Arc<dyn PlcD
             cfg.mock.simulate_process,
             read_only,
         ))),
-        "pycomm3_dhplus" | "dhrio" | "libplctag" => {
+        "pycomm3_dhplus" | "dhrio" | "libplctag" | "native_pccc" => {
+            let force_native = cfg.driver_type.trim().eq_ignore_ascii_case("native_pccc")
+                || matches!(
+                    cfg.pycomm3_dhplus.backend.trim().to_ascii_lowercase().as_str(),
+                    "native" | "native_pccc"
+                );
             #[cfg(feature = "libplctag")]
             {
-                if cfg.pycomm3_dhplus.backend != "native" {
+                if !force_native {
                     let drv = libplctag_driver::LibPlcTagDhrioDriver::new(
                         &cfg.pycomm3_dhplus,
                         read_only,
@@ -293,12 +341,134 @@ pub fn create_driver(cfg: &DriverConfig, read_only: bool) -> Result<Arc<dyn PlcD
                     return Ok(Arc::new(drv));
                 }
             }
+            let _ = force_native;
             let drv = dhrio_pccc::NativeDhrioPcccDriver::new(&cfg.pycomm3_dhplus, read_only)?;
             Ok(Arc::new(drv))
         }
         other => Err(format!(
-            "Unsupported driver type '{}'. Supported drivers: 'mock', 'pycomm3_dhplus' (1756-DHRIO).",
+            "Unsupported driver type '{}'. Supported drivers: 'mock', 'pycomm3_dhplus' (1756-DHRIO), 'libplctag', 'native_pccc'.",
             other
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::DHPlusPLCRoute;
+
+    #[test]
+    fn maps_octal_dhplus_nodes_21_22_23_to_decimal_17_18_19() {
+        assert_eq!(parse_dhplus_node("1", true).unwrap(), 1);
+        assert_eq!(parse_dhplus_node("2", true).unwrap(), 2);
+        assert_eq!(parse_dhplus_node("21", true).unwrap(), 17);
+        assert_eq!(parse_dhplus_node("22", true).unwrap(), 18);
+        assert_eq!(parse_dhplus_node("23", true).unwrap(), 19);
+
+        // Explicit radix prefixes override the default flag
+        assert_eq!(parse_dhplus_node("0o21", false).unwrap(), 17);
+        assert_eq!(parse_dhplus_node("0O23", false).unwrap(), 19);
+        assert_eq!(parse_dhplus_node("dec:17", true).unwrap(), 17);
+        assert_eq!(parse_dhplus_node("d:21", true).unwrap(), 21);
+
+        // Decimal mode leaves 21/22/23 as decimal
+        assert_eq!(parse_dhplus_node("21", false).unwrap(), 21);
+        assert_eq!(parse_dhplus_node("22", false).unwrap(), 22);
+        assert_eq!(parse_dhplus_node("23", false).unwrap(), 23);
+
+        // Invalid octal digit rejected in octal mode
+        assert!(parse_dhplus_node("28", true).is_err());
+    }
+
+    #[test]
+    fn parse_dhrio_path_string_respects_octal_and_decimal_modes() {
+        let r_b = parse_dhrio_path_string("B", "192.168.1.1/bp/5/dhrio-a/21", "slc500", true)
+            .unwrap();
+        assert_eq!(r_b.dhplus_node_dec, 17);
+        assert_eq!(r_b.libplctag_path, "1,5,A:17");
+        assert_eq!(r_b.display_path, "192.168.1.1/bp/5/dhrio-a/17");
+
+        let r_s = parse_dhrio_path_string("S", "192.168.1.1/bp/5/dhrio-a/22", "slc500", true)
+            .unwrap();
+        assert_eq!(r_s.dhplus_node_dec, 18);
+        assert_eq!(r_s.libplctag_path, "1,5,A:18");
+
+        let r_t = parse_dhrio_path_string("T", "192.168.1.1/bp/5/dhrio-a/23", "slc500", true)
+            .unwrap();
+        assert_eq!(r_t.dhplus_node_dec, 19);
+        assert_eq!(r_t.libplctag_path, "1,5,A:19");
+
+        // Channel B uses B:<node_dec>
+        let r_chb = parse_dhrio_path_string("CHB", "192.168.1.1/bp/5/dhrio-b/10", "plc5", true)
+            .unwrap();
+        assert_eq!(r_chb.dhplus_node_dec, 8);
+        assert_eq!(r_chb.libplctag_path, "1,5,B:8");
+
+        // Decimal mode preserves literal decimal node
+        let r_dec = parse_dhrio_path_string("T", "192.168.1.1/bp/5/dhrio-a/23", "slc500", false)
+            .unwrap();
+        assert_eq!(r_dec.dhplus_node_dec, 23);
+        assert_eq!(r_dec.libplctag_path, "1,5,A:23");
+
+        // Explicit 0o prefix overrides decimal mode
+        let r_pref =
+            parse_dhrio_path_string("T", "192.168.1.1/bp/5/dhrio-a/0o23", "slc500", false).unwrap();
+        assert_eq!(r_pref.dhplus_node_dec, 19);
+        assert_eq!(r_pref.libplctag_path, "1,5,A:19");
+    }
+
+    #[test]
+    fn resolve_dhrio_routes_propagates_octal_and_probe_address() {
+        let mut cfg = DHPlusDriverConfig::default();
+        cfg.gateway_ip = Some("192.168.1.1".to_string());
+        cfg.dhrio_slot = 5;
+        cfg.dhrio_channel = "a".to_string();
+        cfg.dhplus_nodes_octal = true;
+        cfg.default_plc = "A".to_string();
+        cfg.plcs.insert(
+            "A".to_string(),
+            DHPlusPLCRoute {
+                plc_type: "plc5".to_string(),
+                dhplus_node: Some("1".to_string()),
+                probe_address: Some("N7:0".to_string()),
+                ..Default::default()
+            },
+        );
+        cfg.plcs.insert(
+            "B".to_string(),
+            DHPlusPLCRoute {
+                plc_type: "slc500".to_string(),
+                path: Some("192.168.1.1/bp/5/dhrio-a/21".to_string()),
+                ..Default::default()
+            },
+        );
+        cfg.plcs.insert(
+            "S".to_string(),
+            DHPlusPLCRoute {
+                plc_type: "slc500".to_string(),
+                dhplus_node: Some("22".to_string()),
+                ..Default::default()
+            },
+        );
+        cfg.plcs.insert(
+            "T".to_string(),
+            DHPlusPLCRoute {
+                plc_type: "slc500".to_string(),
+                dhplus_node: Some("23".to_string()),
+                ..Default::default()
+            },
+        );
+
+        let (routes, def) = resolve_dhrio_routes(&cfg).unwrap();
+        assert_eq!(def, "A");
+        assert_eq!(routes["A"].dhplus_node_dec, 1);
+        assert_eq!(routes["A"].libplctag_path, "1,5,A:1");
+        assert_eq!(routes["A"].probe_address.as_deref(), Some("N7:0"));
+        assert_eq!(routes["B"].dhplus_node_dec, 17);
+        assert_eq!(routes["B"].libplctag_path, "1,5,A:17");
+        assert_eq!(routes["S"].dhplus_node_dec, 18);
+        assert_eq!(routes["S"].libplctag_path, "1,5,A:18");
+        assert_eq!(routes["T"].dhplus_node_dec, 19);
+        assert_eq!(routes["T"].libplctag_path, "1,5,A:19");
     }
 }
