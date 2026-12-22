@@ -51,6 +51,17 @@
           <button type="button" class="toolbar-btn icon-only" id="btn-font-up" aria-label="Increase font size" title="Increase font size">A+</button>
         </div>
 
+        <a
+          href="/setup"
+          class="toolbar-btn"
+          id="btn-setup-wizard"
+          title="Open Program Import & PLC Communication Setup"
+          style="text-decoration:none"
+        >
+          <span class="btn-icon" aria-hidden="true">&#9881;</span>
+          <span>Setup / Comms</span>
+        </a>
+
         <button
           type="button"
           class="toolbar-btn"
@@ -172,6 +183,9 @@
           <button type="button" class="reconnect-btn hidden" id="btn-mock-restore">
             Restore Simulated PLC Link
           </button>
+          <a href="/setup" class="reconnect-btn" style="text-decoration:none;background:#1e3a8a;margin-left:8px;">
+            Open Setup / Comms
+          </a>
         </div>
       </div>
       <div class="hazard-stripe" aria-hidden="true"></div>

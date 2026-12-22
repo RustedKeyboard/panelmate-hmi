@@ -377,6 +377,10 @@ const renderer = new PageRenderer({
 
 const wsClient = new HMIWebSocketClient({
   onWelcome: (msg) => {
+    if (msg.setup_required) {
+      window.location.href = "/setup";
+      return;
+    }
     state.project = msg.project;
     state.driverType = msg.driver_type || "unknown";
     state.readOnly = Boolean(msg.read_only);

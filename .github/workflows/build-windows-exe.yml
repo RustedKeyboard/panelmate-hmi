@@ -1,0 +1,69 @@
+name: Build PanelMateHMI Single EXE
+
+on:
+  push:
+    branches: ["main", "feat/*"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    name: Rust & Python Unit Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust unit & integration tests (zero-dep core)
+        run: cargo test -- --nocapture
+
+      - name: Run Rust unit tests with libplctag static build
+        env:
+          PLCTAG_STATIC: "1"
+        run: cargo test --manifest-path packaging/windows-release/Cargo.toml --features libplctag
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Python test suite
+        run: |
+          pip install -r requirements.txt
+          pytest -v
+
+  build-windows-exe:
+    name: Build Standalone PanelMateHMI.exe (Windows x64)
+    runs-on: windows-latest
+    needs: test-linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build single-EXE PanelMateHMI.exe (static libplctag + native WebView2)
+        shell: pwsh
+        env:
+          PLCTAG_STATIC: "1"
+        run: |
+          cargo build --manifest-path packaging/windows-release/Cargo.toml --release --features "libplctag,webview2"
+          Get-Item packaging/windows-release/target/release/PanelMateHMI.exe | Select-Object Name, Length
+
+      - name: Smoke test PanelMateHMI.exe CLI
+        shell: pwsh
+        run: |
+          .\packaging\windows-release\target\release\PanelMateHMI.exe --version
+          .\packaging\windows-release\target\release\PanelMateHMI.exe --help
+
+      - name: Upload PanelMateHMI.exe workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PanelMateHMI-windows-x64
+          path: packaging/windows-release/target/release/PanelMateHMI.exe
+          if-no-files-found: error

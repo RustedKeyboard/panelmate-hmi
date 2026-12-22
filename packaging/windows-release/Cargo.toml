@@ -1,0 +1,31 @@
+[package]
+name = "panelmate-hmi"
+version = "1.0.0"
+edition = "2021"
+description = "PanelMate Open HMI standalone Windows single-EXE release manifest (static libplctag + native Edge WebView2)."
+license = "MIT"
+
+[[bin]]
+name = "PanelMateHMI"
+path = "../../src/main.rs"
+
+[features]
+default = []
+# Battle-tested C libplctag driver for Allen-Bradley 1756-DHRIO -> DH+ -> PLC-5 / SLC 500
+# Build with PLCTAG_STATIC=1 for a single self-contained .exe with zero external DLLs.
+libplctag = ["dep:plctag"]
+# Native Windows Edge WebView2 desktop/kiosk window (falls back automatically to Edge/Chrome --app)
+webview2 = ["dep:wry", "dep:tao"]
+
+[dependencies]
+plctag = { version = "0.4", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wry = { version = "0.53", optional = true }
+tao = { version = "0.34", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

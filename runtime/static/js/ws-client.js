@@ -126,6 +126,10 @@ export class HMIWebSocketClient {
         }
         break;
 
+      case "reload":
+        window.location.reload();
+        break;
+
       default:
         break;
     }
