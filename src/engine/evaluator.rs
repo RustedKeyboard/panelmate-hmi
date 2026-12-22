@@ -639,7 +639,10 @@ impl<'a> ExprParser<'a> {
             Some(Token::BitNot) => {
                 self.next();
                 let v = self.parse_unary()?;
-                Ok(EvalVal::Int(!v.as_i64()))
+                // In PanelMate Power Pro expressions, `~[bit]` is logical negation
+                // (e.g. `~[S,B81/7]` for "NOT HOMED", `[S,B220:2/4]&~[S,B220:2/1]`).
+                // Returning 1/0 works for both standalone boolean checks and `&`/`|` combinations.
+                Ok(EvalVal::Int(if v.as_bool() { 0 } else { 1 }))
             }
             _ => self.parse_primary(),
         }
@@ -887,5 +890,29 @@ mod tests {
         );
         // Reject unknown functions / arbitrary code
         assert!(evaluate_expression("SYSTEM('rm -rf /')", &vals).is_err());
+    }
+
+    #[test]
+    fn evaluates_panelmate_tilde_negation() {
+        let mut vals = BTreeMap::new();
+        vals.insert("S.B81:0/7".to_string(), JsonValue::Int(1));
+        vals.insert("S.B220:2/4".to_string(), JsonValue::Int(1));
+        vals.insert("S.B220:2/1".to_string(), JsonValue::Int(0));
+
+        // When HOMED bit is 1, ~[S,B81/7] ("NOT HOMED") must be false (0), not -2 (truthy)
+        assert!(!evaluate_expression("~S.B81:0/7", &vals).unwrap().as_bool());
+        assert!(evaluate_expression("S.B81:0/7", &vals).unwrap().as_bool());
+
+        // Compound `[S,B220:2/4] & ~[S,B220:2/1]` must be true when /4=1 and /1=0
+        assert!(evaluate_expression("S.B220:2/4 & ~S.B220:2/1", &vals)
+            .unwrap()
+            .as_bool());
+
+        vals.insert("S.B81:0/7".to_string(), JsonValue::Int(0));
+        vals.insert("S.B220:2/1".to_string(), JsonValue::Int(1));
+        assert!(evaluate_expression("~S.B81:0/7", &vals).unwrap().as_bool());
+        assert!(!evaluate_expression("S.B220:2/4 & ~S.B220:2/1", &vals)
+            .unwrap()
+            .as_bool());
     }
 }

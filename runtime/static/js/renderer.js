@@ -487,7 +487,7 @@ export class PageRenderer {
 
     const label = document.createElement("span");
     label.className = "pm-indicator-label";
-    label.textContent = "--";
+    label.textContent = tpl.options?.visibility_text ? "" : "--";
 
     body.append(led, label);
 
@@ -496,6 +496,10 @@ export class PageRenderer {
     cue.textContent = "[IDLE]";
 
     root.append(header, body, cue);
+
+    if (tpl.options?.visibility_text) {
+      root.style.visibility = "hidden";
+    }
 
     if (Array.isArray(tpl.options?.controls) && tpl.options.controls.length > 0) {
       root.style.cursor = "pointer";
@@ -1057,7 +1061,7 @@ export class PageRenderer {
       const secVal = data.secondary_value;
 
       if (tpl.type === "indicator") {
-        this._updateIndicator(root, refs, st, accessible);
+        this._updateIndicator(root, refs, tpl, st, accessible);
       } else if (tpl.type === "readout") {
         this._updateReadout(root, refs, tpl, st, val, secVal, accessible);
       } else if (tpl.type === "bargraph") {
@@ -1091,8 +1095,22 @@ export class PageRenderer {
     }
   }
 
-  _updateIndicator(root, refs, st, accessible) {
-    const label = st?.label || "OFF";
+  _updateIndicator(root, refs, tpl, st, accessible) {
+    const isVisText = Boolean(tpl?.options?.visibility_text);
+    const label = st && typeof st.label === "string" ? st.label : (isVisText ? "" : "OFF");
+    const isHiddenVisText =
+      isVisText && (!label.trim() || st?.fg === "transparent");
+
+    if (isHiddenVisText) {
+      root.style.visibility = "hidden";
+      root.classList.remove("pm-blink");
+      refs.label.textContent = "";
+      return;
+    }
+    if (isVisText) {
+      root.style.visibility = "visible";
+    }
+
     const blink = Boolean(st?.blink);
     refs.label.textContent = label;
     refs.cue.textContent = inferStatusCue(label, blink);
@@ -1104,9 +1122,9 @@ export class PageRenderer {
       root.style.borderColor = blink ? "#ff3b30" : "#ffffff";
       refs.led.style.backgroundColor = st?.bg || "#ffffff";
     } else {
-      root.style.backgroundColor = st?.bg || "#334155";
+      root.style.backgroundColor = st?.bg || (isVisText ? "transparent" : "#334155");
       root.style.color = st?.fg || "#f8fafc";
-      root.style.borderColor = "rgba(255,255,255,0.22)";
+      root.style.borderColor = isVisText ? "transparent" : "rgba(255,255,255,0.22)";
       refs.led.style.backgroundColor = st?.fg || "#ffffff";
     }
   }

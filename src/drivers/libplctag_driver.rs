@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "libplctag")]
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "libplctag")]
 use plctag::RawTag;
@@ -23,6 +24,67 @@ use crate::json::JsonValue;
 
 /// Default read-only processor status probe address used when a route does not configure `probe_address`.
 pub const DEFAULT_PROBE_ADDRESS: &str = "S2:0";
+
+/// Cooldown duration for quarantining a single PLC tag address rejected by the remote PLC
+/// (e.g. `PLCTAG_ERR_REMOTE_ERR` `-29` for a non-existent/out-of-range file element).
+#[allow(dead_code)]
+pub const BAD_TAG_QUARANTINE_SECS: u64 = 60;
+
+/// Number of consecutive total-failure poll cycles required before declaring the driver disconnected.
+/// Prevents a single transient DH+ bus contention timeout from flashing the full-screen disconnect overlay.
+#[allow(dead_code)]
+pub const MAX_CONSECUTIVE_TOTAL_FAILURES: u32 = 2;
+
+/// Returns `true` when a decoded `libplctag` error represents a per-tag address/PLC rejection
+/// (the PLC itself replied, so the route is still online and only this tag address is invalid).
+#[allow(dead_code)]
+pub fn is_tag_address_error(decoded_status: &str) -> bool {
+    let up = decoded_status.to_ascii_uppercase();
+    up.contains("REMOTE_ERR")
+        || up.contains("NOT_FOUND")
+        || up.contains("OUT_OF_BOUNDS")
+        || up.contains("BAD_PARAM")
+        || up.contains("BAD_DATA")
+        || up.contains("UNSUPPORTED")
+}
+
+/// Per-tag quarantine map with TTL so a missing/out-of-range PLC tag (like `F455:28` -> `-29`)
+/// is skipped temporarily instead of stalling DH+ polling or taking the entire HMI offline.
+#[allow(dead_code)]
+pub struct BadTagQuarantine {
+    entries: HashMap<String, (Instant, String)>,
+}
+
+#[allow(dead_code)]
+impl BadTagQuarantine {
+    pub fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn is_quarantined(&mut self, key: &str, now: Instant) -> bool {
+        if let Some((until, _)) = self.entries.get(key) {
+            if now < *until {
+                return true;
+            }
+            self.entries.remove(key);
+        }
+        false
+    }
+
+    pub fn mark(&mut self, key: String, reason: String, now: Instant, ttl: Duration) {
+        self.entries.insert(key, (now + ttl, reason));
+    }
+
+    pub fn active_count(&self, now: Instant) -> usize {
+        self.entries.values().filter(|(until, _)| now < *until).count()
+    }
+}
 
 /// Map PanelMate PLC type strings to `libplctag`'s `plc=` parameter.
 #[allow(dead_code)]
@@ -252,6 +314,8 @@ struct LibPlcTagState {
     last_error: Option<String>,
     route_status: BTreeMap<String, RouteRuntimeStatus>,
     tags: RouteTagCache<RawTag>,
+    bad_tags: BadTagQuarantine,
+    consecutive_total_failures: u32,
 }
 
 #[cfg(feature = "libplctag")]
@@ -282,6 +346,8 @@ impl LibPlcTagDhrioDriver {
                 last_error: None,
                 route_status,
                 tags: RouteTagCache::new(),
+                bad_tags: BadTagQuarantine::new(),
+                consecutive_total_failures: 0,
             }),
         })
     }
@@ -305,6 +371,22 @@ impl LibPlcTagDhrioDriver {
             "libplctag {} failed for route '{}' (libplctag_path={}, dhplus_node_dec={}, tag='{}'): {}",
             op, alias, route.libplctag_path, route.dhplus_node_dec, tag_str, reason
         )
+    }
+
+    fn decode_tag_value(tag: &RawTag, parsed: &ParsedPlcAddress) -> Result<JsonValue, String> {
+        if parsed.bit.is_some() {
+            tag.get_bit(0)
+                .map(|b| JsonValue::Int(if b { 1 } else { 0 }))
+                .map_err(|e| format!("get_bit failed: {:?}", e))
+        } else if parsed.file_type == 'F' {
+            tag.get_f32(0)
+                .map(|f| JsonValue::Float(f as f64))
+                .map_err(|e| format!("get_f32 failed: {:?}", e))
+        } else {
+            tag.get_i16(0)
+                .map(|n| JsonValue::Int(n as i64))
+                .map_err(|e| format!("get_i16 failed: {:?}", e))
+        }
     }
 }
 
@@ -334,6 +416,8 @@ impl PlcDriver for LibPlcTagDhrioDriver {
         let mut guard = self.state.lock().unwrap();
         let st = &mut *guard;
         st.tags.clear();
+        st.bad_tags.clear();
+        st.consecutive_total_failures = 0;
         for rs in st.route_status.values_mut() {
             rs.connected = false;
             rs.last_error = None;
@@ -413,6 +497,8 @@ impl PlcDriver for LibPlcTagDhrioDriver {
         let mut guard = self.state.lock().unwrap();
         let st = &mut *guard;
         st.tags.clear();
+        st.bad_tags.clear();
+        st.consecutive_total_failures = 0;
         st.connected = false;
         for rs in st.route_status.values_mut() {
             rs.connected = false;
@@ -425,97 +511,315 @@ impl PlcDriver for LibPlcTagDhrioDriver {
         if !st.connected {
             return Err("libplctag 1756-DHRIO driver is not connected".to_string());
         }
+
+        let now = Instant::now();
+        let quarantine_ttl = Duration::from_secs(BAD_TAG_QUARANTINE_SECS);
         let mut out = BTreeMap::new();
+        let mut transport_errors: Vec<(String, String)> = Vec::new();
+
+        struct ReadPlan<'a> {
+            key: String,
+            alias: String,
+            route: &'a ResolvedDhrioRoute,
+            parsed: ParsedPlcAddress,
+            tag_str: String,
+        }
+
+        let mut plans: Vec<ReadPlan<'_>> = Vec::with_capacity(addresses.len());
         for raw_addr in addresses {
             let key = raw_addr.trim().to_uppercase();
-            let (alias, plc_addr) = split_plc_alias(&key, &self.default_plc);
-            let route = self
-                .routes
-                .get(&alias)
-                .ok_or_else(|| format!("Unknown PLC alias '{}' in tag '{}'", alias, key))?;
-            let parsed = parse_plc_address(&plc_addr)?;
-            let tag_str = Self::build_tag_string(route, &parsed);
-
-            if st.tags.get_valid_or_evict(&key, route, &tag_str).is_none() {
-                let tag = RawTag::new(tag_str.clone(), self.timeout_ms).map_err(|e| {
-                    let msg = Self::format_route_failure(
-                        &format!("create '{}'", key),
-                        &alias,
-                        route,
-                        &tag_str,
-                        &format!("{:?}", e),
-                    );
-                    eprintln!("[WARN] {}", msg);
-                    st.route_status.insert(
-                        alias.clone(),
-                        RouteRuntimeStatus {
-                            connected: false,
-                            last_error: Some(msg.clone()),
-                        },
-                    );
-                    st.connected = st.route_status.values().any(|r| r.connected);
-                    st.last_error = Some(msg.clone());
-                    msg
-                })?;
-                st.tags.insert(key.clone(), route, tag_str.clone(), tag);
+            if st.bad_tags.is_quarantined(&key, now) {
+                continue;
             }
-            let read_result = {
-                let tag = st
-                    .tags
-                    .get_valid_or_evict(&key, route, &tag_str)
-                    .expect("tag just validated or inserted");
-                let status = tag.read(self.timeout_ms);
-                if !status.is_ok() {
-                    Err(format!("status {:?}", status))
-                } else if parsed.bit.is_some() {
-                    tag.get_bit(0)
-                        .map(|b| JsonValue::Int(if b { 1 } else { 0 }))
-                        .map_err(|e| format!("get_bit failed: {:?}", e))
-                } else if parsed.file_type == 'F' {
-                    tag.get_f32(0)
-                        .map(|f| JsonValue::Float(f as f64))
-                        .map_err(|e| format!("get_f32 failed: {:?}", e))
-                } else {
-                    tag.get_i16(0)
-                        .map(|n| JsonValue::Int(n as i64))
-                        .map_err(|e| format!("get_i16 failed: {:?}", e))
+            let (alias, plc_addr) = split_plc_alias(&key, &self.default_plc);
+            let route = match self.routes.get(&alias) {
+                Some(r) => r,
+                None => {
+                    let msg = format!("Unknown PLC alias '{}' in tag '{}'", alias, key);
+                    eprintln!("[WARN] {}", msg);
+                    st.bad_tags.mark(key, msg, now, quarantine_ttl);
+                    continue;
                 }
             };
-            match read_result {
-                Ok(val) => {
-                    st.route_status.insert(
-                        alias.clone(),
-                        RouteRuntimeStatus {
-                            connected: true,
-                            last_error: None,
-                        },
-                    );
-                    out.insert(key, val);
+            let parsed = match parse_plc_address(&plc_addr) {
+                Ok(p) => p,
+                Err(err) => {
+                    eprintln!("[WARN] Invalid PLC address '{}': {}", key, err);
+                    st.bad_tags.mark(key, err, now, quarantine_ttl);
+                    continue;
                 }
-                Err(reason) => {
-                    st.tags.remove(&key);
-                    let msg = Self::format_route_failure(
-                        &format!("read '{}'", key),
-                        &alias,
-                        route,
-                        &tag_str,
-                        &reason,
-                    );
-                    eprintln!("[WARN] {}", msg);
-                    st.route_status.insert(
-                        alias.clone(),
-                        RouteRuntimeStatus {
-                            connected: false,
-                            last_error: Some(msg.clone()),
-                        },
-                    );
-                    st.connected = st.route_status.values().any(|r| r.connected);
-                    st.last_error = Some(msg.clone());
-                    return Err(msg);
+            };
+            let tag_str = Self::build_tag_string(route, &parsed);
+            plans.push(ReadPlan {
+                key,
+                alias,
+                route,
+                parsed,
+                tag_str,
+            });
+        }
+
+        if plans.is_empty() {
+            return Ok(out);
+        }
+
+        // Phase 1: Async batch creation for all uncached/stale tags so libplctag pipelines
+        // across all 5 DH+ PLCs instead of blocking serially per tag.
+        let mut pending_create: Vec<(usize, RawTag)> = Vec::new();
+        let mut ready_indices: Vec<usize> = Vec::new();
+
+        for (i, plan) in plans.iter().enumerate() {
+            if st
+                .tags
+                .get_valid_or_evict(&plan.key, plan.route, &plan.tag_str)
+                .is_some()
+            {
+                ready_indices.push(i);
+            } else {
+                match RawTag::new(plan.tag_str.clone(), 0) {
+                    Ok(tag) => pending_create.push((i, tag)),
+                    Err(err) => {
+                        let decoded = err.decode();
+                        let msg = Self::format_route_failure(
+                            &format!("create '{}'", plan.key),
+                            &plan.alias,
+                            plan.route,
+                            &plan.tag_str,
+                            &format!("{:?}", err),
+                        );
+                        eprintln!("[WARN] {}", msg);
+                        if is_tag_address_error(&decoded) {
+                            st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                        } else {
+                            transport_errors.push((plan.alias.clone(), msg));
+                        }
+                    }
                 }
             }
         }
-        Ok(out)
+
+        if !pending_create.is_empty() {
+            let create_budget_ms = (self.timeout_ms.max(4000)
+                + ((pending_create.len() as u32) * 80).min(8000)) as u64;
+            let deadline = Instant::now() + Duration::from_millis(create_budget_ms);
+            let mut still_creating = pending_create;
+
+            loop {
+                let mut next_pending = Vec::new();
+                for (i, tag) in still_creating {
+                    let status = tag.status();
+                    if status.is_pending() {
+                        next_pending.push((i, tag));
+                    } else if status.is_ok() {
+                        let plan = &plans[i];
+                        st.tags
+                            .insert(plan.key.clone(), plan.route, plan.tag_str.clone(), tag);
+                        ready_indices.push(i);
+                    } else {
+                        let plan = &plans[i];
+                        let decoded = status.decode();
+                        let msg = Self::format_route_failure(
+                            &format!("create '{}'", plan.key),
+                            &plan.alias,
+                            plan.route,
+                            &plan.tag_str,
+                            &format!("status {:?}", status),
+                        );
+                        eprintln!("[WARN] {}", msg);
+                        if is_tag_address_error(&decoded) {
+                            // PLC actively replied rejecting this tag address; route is still online.
+                            st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                        } else {
+                            transport_errors.push((plan.alias.clone(), msg));
+                        }
+                    }
+                }
+                still_creating = next_pending;
+                if still_creating.is_empty() || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+
+            for (i, _timed_out_tag) in still_creating {
+                let plan = &plans[i];
+                let msg = Self::format_route_failure(
+                    &format!("create '{}'", plan.key),
+                    &plan.alias,
+                    plan.route,
+                    &plan.tag_str,
+                    "STATUS -32: PLCTAG_ERR_TIMEOUT",
+                );
+                eprintln!("[WARN] {}", msg);
+                transport_errors.push((plan.alias.clone(), msg));
+            }
+        }
+
+        // Phase 2: Async pipelined batch read across all ready tags.
+        let mut in_flight: Vec<usize> = Vec::with_capacity(ready_indices.len());
+        for i in ready_indices {
+            let plan = &plans[i];
+            if let Some(tag) = st
+                .tags
+                .get_valid_or_evict(&plan.key, plan.route, &plan.tag_str)
+            {
+                let start_status = tag.read(0);
+                if start_status.is_ok() || start_status.is_pending() {
+                    in_flight.push(i);
+                } else {
+                    let decoded = start_status.decode();
+                    st.tags.remove(&plan.key);
+                    let msg = Self::format_route_failure(
+                        &format!("read '{}'", plan.key),
+                        &plan.alias,
+                        plan.route,
+                        &plan.tag_str,
+                        &format!("status {:?}", start_status),
+                    );
+                    eprintln!("[WARN] {}", msg);
+                    if is_tag_address_error(&decoded) {
+                        st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                    } else {
+                        transport_errors.push((plan.alias.clone(), msg));
+                    }
+                }
+            }
+        }
+
+        if !in_flight.is_empty() {
+            let read_budget_ms = (self.timeout_ms.max(4000)
+                + ((in_flight.len() as u32) * 80).min(8000)) as u64;
+            let deadline = Instant::now() + Duration::from_millis(read_budget_ms);
+
+            loop {
+                let mut next_flight = Vec::new();
+                for i in in_flight {
+                    let plan = &plans[i];
+                    let poll_res = {
+                        let tag = match st
+                            .tags
+                            .get_valid_or_evict(&plan.key, plan.route, &plan.tag_str)
+                        {
+                            Some(t) => t,
+                            None => continue,
+                        };
+                        let status = tag.status();
+                        if status.is_pending() {
+                            None
+                        } else if status.is_ok() {
+                            Some(Ok(Self::decode_tag_value(tag, &plan.parsed)))
+                        } else {
+                            Some(Err((status.decode(), format!("status {:?}", status))))
+                        }
+                    };
+
+                    match poll_res {
+                        None => next_flight.push(i),
+                        Some(Ok(Ok(val))) => {
+                            st.route_status.insert(
+                                plan.alias.clone(),
+                                RouteRuntimeStatus {
+                                    connected: true,
+                                    last_error: None,
+                                },
+                            );
+                            out.insert(plan.key.clone(), val);
+                        }
+                        Some(Ok(Err(decode_err))) => {
+                            st.tags.remove(&plan.key);
+                            let msg = Self::format_route_failure(
+                                &format!("decode '{}'", plan.key),
+                                &plan.alias,
+                                plan.route,
+                                &plan.tag_str,
+                                &decode_err,
+                            );
+                            eprintln!("[WARN] {}", msg);
+                            st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                        }
+                        Some(Err((decoded, reason))) => {
+                            st.tags.remove(&plan.key);
+                            let msg = Self::format_route_failure(
+                                &format!("read '{}'", plan.key),
+                                &plan.alias,
+                                plan.route,
+                                &plan.tag_str,
+                                &reason,
+                            );
+                            eprintln!("[WARN] {}", msg);
+                            if is_tag_address_error(&decoded) {
+                                // PLC replied rejecting this specific address; keep route online.
+                                st.route_status.insert(
+                                    plan.alias.clone(),
+                                    RouteRuntimeStatus {
+                                        connected: true,
+                                        last_error: None,
+                                    },
+                                );
+                                st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                            } else {
+                                transport_errors.push((plan.alias.clone(), msg));
+                            }
+                        }
+                    }
+                }
+                in_flight = next_flight;
+                if in_flight.is_empty() || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+
+            // Evict only the specific tags that timed out; keep healthy cached handles intact.
+            for i in in_flight {
+                let plan = &plans[i];
+                st.tags.remove(&plan.key);
+                let msg = Self::format_route_failure(
+                    &format!("read '{}'", plan.key),
+                    &plan.alias,
+                    plan.route,
+                    &plan.tag_str,
+                    "STATUS -32: PLCTAG_ERR_TIMEOUT",
+                );
+                eprintln!("[WARN] {}", msg);
+                transport_errors.push((plan.alias.clone(), msg));
+            }
+        }
+
+        // Phase 3: Partial-read and transient-timeout resilience.
+        if !out.is_empty() || transport_errors.is_empty() {
+            st.consecutive_total_failures = 0;
+            if transport_errors.is_empty() {
+                st.last_error = None;
+            } else {
+                st.last_error = Some(transport_errors[0].1.clone());
+            }
+            return Ok(out);
+        }
+
+        st.consecutive_total_failures += 1;
+        let first_err = transport_errors[0].1.clone();
+        if st.consecutive_total_failures < MAX_CONSECUTIVE_TOTAL_FAILURES {
+            eprintln!(
+                "[WARN] Transient DH+ poll failure ({}/{}), keeping HMI online for retry: {}",
+                st.consecutive_total_failures, MAX_CONSECUTIVE_TOTAL_FAILURES, first_err
+            );
+            st.last_error = Some(first_err);
+            return Ok(out);
+        }
+
+        for (alias, msg) in &transport_errors {
+            st.route_status.insert(
+                alias.clone(),
+                RouteRuntimeStatus {
+                    connected: false,
+                    last_error: Some(msg.clone()),
+                },
+            );
+        }
+        st.connected = false;
+        st.last_error = Some(first_err.clone());
+        Err(first_err)
     }
 
     fn write(&self, address: &str, value: &JsonValue) -> Result<bool, String> {
@@ -771,6 +1075,29 @@ mod tests {
 
         cache.invalidate_alias("B");
         assert_eq!(cache.len(), 0);
+    }
+
+    #[test]
+    fn bad_tag_quarantine_isolates_remote_err_without_tripping_on_timeouts() {
+        assert!(is_tag_address_error("PLCTAG_ERR_REMOTE_ERR"));
+        assert!(is_tag_address_error("PLCTAG_ERR_OUT_OF_BOUNDS"));
+        assert!(is_tag_address_error("PLCTAG_ERR_NOT_FOUND"));
+        assert!(!is_tag_address_error("PLCTAG_ERR_TIMEOUT"));
+        assert!(!is_tag_address_error("PLCTAG_ERR_BAD_GATEWAY"));
+
+        let mut q = BadTagQuarantine::new();
+        let t0 = Instant::now();
+        assert!(!q.is_quarantined("F455:28", t0));
+        q.mark(
+            "F455:28".to_string(),
+            "PLCTAG_ERR_REMOTE_ERR".to_string(),
+            t0,
+            Duration::from_secs(60),
+        );
+        assert!(q.is_quarantined("F455:28", t0 + Duration::from_secs(10)));
+        assert_eq!(q.active_count(t0 + Duration::from_secs(10)), 1);
+        assert!(!q.is_quarantined("F455:28", t0 + Duration::from_secs(61)));
+        assert_eq!(q.active_count(t0 + Duration::from_secs(61)), 0);
     }
 
     #[test]

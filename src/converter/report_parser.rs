@@ -1010,6 +1010,7 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
     let mut current_section = String::new();
     let mut tpl_counters: BTreeMap<i32, i32> = BTreeMap::new();
     let mut last_text_prim_idx: Option<usize> = None;
+    let mut last_vtxt_tpl_idx: Option<(usize, String, i32)> = None;
 
     let mut idx = i.saturating_sub(3);
 
@@ -1057,6 +1058,7 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
                     tpl_counters.entry(pnum).or_insert(0);
                     current_page_num = Some(pnum);
                     last_text_prim_idx = None;
+                    last_vtxt_tpl_idx = None;
                     idx += 1;
                     continue;
                 }
@@ -1092,6 +1094,7 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
         ) {
             current_section = base_section.to_string();
             last_text_prim_idx = None;
+            last_vtxt_tpl_idx = None;
             idx += 1;
             continue;
         }
@@ -1210,6 +1213,7 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
                         options: opts,
                     });
                     last_text_prim_idx = None;
+                    last_vtxt_tpl_idx = Some((page.templates.len() - 1, row.vis_expr_raw, fs));
                 } else {
                     page.primitives.push(BackgroundPrimitive {
                         prim_type: "text".to_string(),
@@ -1224,13 +1228,45 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
                         ..Default::default()
                     });
                     last_text_prim_idx = Some(page.primitives.len() - 1);
+                    last_vtxt_tpl_idx = None;
                 }
-            } else if let Some(tp_idx) = last_text_prim_idx {
-                if !stripped.is_empty() && leading_spaces(raw) >= 55 {
-                    if !stripped.starts_with("rder") && !stripped.starts_with("sual") {
+            } else if !stripped.is_empty()
+                && !stripped.starts_with("rder")
+                && !stripped.starts_with("sual")
+            {
+                let indent = leading_spaces(raw);
+                if let Some(tp_idx) = last_text_prim_idx {
+                    if indent >= 55 {
                         let page = pages_by_num.get_mut(&pnum).unwrap();
                         if let Some(prim) = page.primitives.get_mut(tp_idx) {
                             prim.text = format!("{} {}", prim.text, stripped).trim().to_string();
+                        }
+                    }
+                } else if let Some((tpl_idx, ref mut raw_vis, fs)) = last_vtxt_tpl_idx {
+                    let page = pages_by_num.get_mut(&pnum).unwrap();
+                    if let Some(tpl) = page.templates.get_mut(tpl_idx) {
+                        if indent >= 70 {
+                            // Wrapped Text column continuation (e.g. "LEFT BOBBIN" + "OUT OF STOCK")
+                            if let Some(first_state) = tpl.states.first_mut() {
+                                let joined = format!("{} {}", first_state.label, stripped)
+                                    .trim()
+                                    .to_string();
+                                first_state.label = joined.clone();
+                                tpl.name = joined.clone();
+                                tpl.w = ((joined.len().max(4) as i32)
+                                    * ((fs as f64 * 0.65) as i32).max(7))
+                                .min(640 - tpl.x)
+                                .max(24);
+                            }
+                        } else if (30..70).contains(&indent) {
+                            // Wrapped Visibility Expression continuation (e.g. "[S,B220:2/4]&~[S," + "B220:2/1]")
+                            raw_vis.push_str(stripped);
+                            let norm_vis =
+                                normalize_panelmate_expression(raw_vis, &default_plc);
+                            tpl.tags = extract_tags(&norm_vis);
+                            if let Some(first_state) = tpl.states.first_mut() {
+                                first_state.expression = norm_vis;
+                            }
                         }
                     }
                 }
