@@ -43,6 +43,10 @@ struct PollerState {
     prev_comms_ok: Option<bool>,
     alarm_states: BTreeMap<String, ActiveAlarmState>,
     last_reconnect_attempt: Option<Instant>,
+    active_page_id: Option<String>,
+    last_reported_page_num: Option<i32>,
+    last_plc_page_cmd: Option<i64>,
+    last_poll_ms: u64,
 }
 
 pub struct DemandPoller {
@@ -53,6 +57,8 @@ pub struct DemandPoller {
     reconnect_delay: Duration,
     page_tags: HashMap<String, BTreeSet<String>>,
     alarm_tags: BTreeSet<String>,
+    page_change_to_plc: Option<String>,
+    page_change_from_plc: Option<String>,
     clients: Mutex<HashMap<String, ClientSub>>,
     state: Mutex<PollerState>,
     running: AtomicBool,
@@ -60,6 +66,12 @@ pub struct DemandPoller {
     wake_lock: Mutex<bool>,
     wake_cond: Condvar,
     poll_lock: Mutex<()>,
+}
+
+fn clean_register_opt(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_uppercase())
 }
 
 fn utc_now_ms() -> String {
@@ -141,6 +153,10 @@ impl DemandPoller {
             page_tags.insert(page.id.clone(), tags);
         }
 
+        let page_change_to_plc = clean_register_opt(project.metadata.page_change_to_plc.as_deref());
+        let page_change_from_plc =
+            clean_register_opt(project.metadata.page_change_from_plc.as_deref());
+
         Self {
             project,
             driver,
@@ -149,6 +165,8 @@ impl DemandPoller {
             reconnect_delay: Duration::from_millis(reconnect_delay_ms.max(200)),
             page_tags,
             alarm_tags,
+            page_change_to_plc,
+            page_change_from_plc,
             clients: Mutex::new(HashMap::new()),
             state: Mutex::new(PollerState {
                 latest_values: BTreeMap::new(),
@@ -158,6 +176,10 @@ impl DemandPoller {
                 prev_comms_ok: None,
                 alarm_states,
                 last_reconnect_attempt: None,
+                active_page_id: None,
+                last_reported_page_num: None,
+                last_plc_page_cmd: None,
+                last_poll_ms: 0,
             }),
             running: AtomicBool::new(false),
             worker: Mutex::new(None),
@@ -165,6 +187,33 @@ impl DemandPoller {
             wake_cond: Condvar::new(),
             poll_lock: Mutex::new(()),
         }
+    }
+
+    /// Apply optional config-level overrides for PanelMate Page Change Registers.
+    /// Non-empty overrides take precedence over values parsed into `project.json`.
+    pub fn with_page_registers(
+        mut self,
+        to_plc_override: Option<&str>,
+        from_plc_override: Option<&str>,
+    ) -> Self {
+        if let Some(reg) = clean_register_opt(to_plc_override) {
+            self.page_change_to_plc = Some(reg);
+        }
+        if let Some(reg) = clean_register_opt(from_plc_override) {
+            self.page_change_from_plc = Some(reg);
+        }
+        self
+    }
+
+    pub fn page_registers(&self) -> (Option<String>, Option<String>) {
+        (
+            self.page_change_to_plc.clone(),
+            self.page_change_from_plc.clone(),
+        )
+    }
+
+    pub fn last_poll_ms(&self) -> u64 {
+        self.state.lock().unwrap().last_poll_ms
     }
 
     /// Wake the background demand-poller thread immediately without blocking the caller.
@@ -253,10 +302,11 @@ impl DemandPoller {
             client_id.to_string(),
             ClientSub {
                 client_id: client_id.to_string(),
-                page_id: valid,
+                page_id: valid.clone(),
                 send_fn,
             },
         );
+        self.state.lock().unwrap().active_page_id = Some(valid);
     }
 
     pub fn set_client_page(&self, client_id: &str, page_id: &str) -> String {
@@ -268,7 +318,16 @@ impl DemandPoller {
         if let Some(sub) = self.clients.lock().unwrap().get_mut(client_id) {
             sub.page_id = valid.clone();
         }
+        self.state.lock().unwrap().active_page_id = Some(valid.clone());
         valid
+    }
+
+    pub fn client_page(&self, client_id: &str) -> Option<String> {
+        self.clients
+            .lock()
+            .unwrap()
+            .get(client_id)
+            .map(|s| s.page_id.clone())
     }
 
     pub fn unregister_client(&self, client_id: &str) {
@@ -333,6 +392,9 @@ impl DemandPoller {
             .map(|s| s.page_id.clone())
             .collect();
         let mut demand = self.alarm_tags.clone();
+        if let Some(ref from_reg) = self.page_change_from_plc {
+            demand.insert(from_reg.clone());
+        }
         for pid in viewed_pages {
             if let Some(set) = self.page_tags.get(&pid) {
                 for t in set {
@@ -519,10 +581,147 @@ impl DemandPoller {
                 ]),
             ),
             ("polled_tag_count", JsonValue::Int(st.last_polled_tags.len() as i64)),
+            ("poll_ms", JsonValue::Int(st.last_poll_ms as i64)),
             ("templates", JsonValue::Object(templates_out)),
             ("tags", JsonValue::Object(page_tag_subset)),
             ("alarms", JsonValue::Array(Self::active_alarms_json(&st.alarm_states))),
         ])
+    }
+
+    fn resolve_active_page_number(&self) -> Option<(String, i32)> {
+        let active_id = self
+            .state
+            .lock()
+            .unwrap()
+            .active_page_id
+            .clone()
+            .unwrap_or_else(|| self.default_page_id());
+        self.project
+            .get_page(&active_id)
+            .map(|p| (p.id.clone(), p.number))
+    }
+
+    /// Write the currently displayed PanelMate page number to `Page Change Register to PLC`
+    /// whenever the page changes (or after a PLC reconnect). Skipped in Read-Only Shadow Mode.
+    fn sync_current_page_to_plc(&self) {
+        let reg = match &self.page_change_to_plc {
+            Some(r) => r,
+            None => return,
+        };
+        if !self.driver.is_connected() || self.driver.is_read_only() {
+            return;
+        }
+        let (page_id, page_num) = match self.resolve_active_page_number() {
+            Some(v) => v,
+            None => return,
+        };
+        let needs_write = {
+            let st = self.state.lock().unwrap();
+            st.last_reported_page_num != Some(page_num)
+        };
+        if !needs_write {
+            return;
+        }
+
+        let val = JsonValue::Int(page_num as i64);
+        match self.driver.write(reg, &val) {
+            Ok(true) => {
+                self.state.lock().unwrap().last_reported_page_num = Some(page_num);
+                let val_str = page_num.to_string();
+                self.logger.log_operator_action(
+                    "system",
+                    Some(&page_id),
+                    None,
+                    "REPORT_PAGE",
+                    Some(reg),
+                    Some(&val_str),
+                    true,
+                    "page_change_to_plc",
+                );
+            }
+            Ok(false) => {
+                eprintln!(
+                    "[WARN] Page report write to {} (page {}) returned false; will retry",
+                    reg, page_num
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "[WARN] Failed to report current page {} to {}: {}",
+                    page_num, reg, err
+                );
+            }
+        }
+    }
+
+    /// Check `Page Change Register from PLC` for a new PLC-commanded page number.
+    /// Captures the initial value on first read so stale data never hijacks the startup page;
+    /// subsequent changes to a valid project page number navigate all connected clients.
+    fn check_plc_page_command(&self) {
+        let from_reg = match &self.page_change_from_plc {
+            Some(r) => r.clone(),
+            None => return,
+        };
+        let cmd_val = {
+            let st = self.state.lock().unwrap();
+            st.latest_values.get(&from_reg).and_then(|v| v.as_i64())
+        };
+        let cmd_num = match cmd_val {
+            Some(n) => n,
+            None => return,
+        };
+
+        let target_page = {
+            let mut st = self.state.lock().unwrap();
+            match st.last_plc_page_cmd {
+                None => {
+                    st.last_plc_page_cmd = Some(cmd_num);
+                    return;
+                }
+                Some(prev) if prev == cmd_num => return,
+                Some(_) => {
+                    st.last_plc_page_cmd = Some(cmd_num);
+                    self.project
+                        .pages
+                        .iter()
+                        .find(|p| p.number == cmd_num as i32)
+                        .map(|p| (p.id.clone(), p.number))
+                }
+            }
+        };
+
+        if let Some((target_id, target_num)) = target_page {
+            {
+                let mut clients = self.clients.lock().unwrap();
+                for sub in clients.values_mut() {
+                    sub.page_id = target_id.clone();
+                }
+            }
+            {
+                let mut st = self.state.lock().unwrap();
+                st.active_page_id = Some(target_id.clone());
+            }
+            let nav_msg = JsonValue::from_pairs([
+                ("type", JsonValue::from("navigate")),
+                ("page_id", JsonValue::String(target_id.clone())),
+            ])
+            .to_json_string();
+            self.broadcast_raw(&nav_msg);
+            let num_str = target_num.to_string();
+            self.logger.log_operator_action(
+                "plc",
+                Some(&target_id),
+                None,
+                "PLC_PAGE_CHANGE",
+                Some(&from_reg),
+                Some(&num_str),
+                true,
+                "page_change_from_plc",
+            );
+            // Echo the new page back to `page_change_to_plc` and fetch its tags immediately
+            self.sync_current_page_to_plc();
+            self.trigger_poll();
+        }
     }
 
     pub fn poll_once(&self) {
@@ -531,6 +730,7 @@ impl DemandPoller {
         if !self.driver.is_connected() {
             let should_try = {
                 let mut st = self.state.lock().unwrap();
+                st.last_reported_page_num = None;
                 let due = match st.last_reconnect_attempt {
                     None => true,
                     Some(prev) => prev.elapsed() >= self.reconnect_delay,
@@ -559,26 +759,33 @@ impl DemandPoller {
             return;
         }
 
+        // Report active page number to PLC before polling page tags so PLC page-dependent logic updates first
+        self.sync_current_page_to_plc();
+
         let demand_tags = self.compute_demand_tags();
         {
             self.state.lock().unwrap().last_polled_tags = demand_tags.clone();
         }
 
+        let read_t0 = Instant::now();
         let values = if demand_tags.is_empty() {
             BTreeMap::new()
         } else {
             match self.driver.read(&demand_tags) {
                 Ok(map) => map,
                 Err(err) => {
+                    self.state.lock().unwrap().last_reported_page_num = None;
                     self.record_comms_state(false, &err);
                     self.broadcast_all();
                     return;
                 }
             }
         };
+        let poll_ms = read_t0.elapsed().as_millis() as u64;
 
         let alarm_events = {
             let mut st = self.state.lock().unwrap();
+            st.last_poll_ms = poll_ms;
             for (k, v) in values {
                 st.latest_values.insert(k.to_uppercase(), v);
             }
@@ -623,6 +830,7 @@ impl DemandPoller {
             self.logger.log_alarm(&aid, code, &prio, &txt, ev, None);
         }
 
+        self.check_plc_page_command();
         self.record_comms_state(true, "OK");
         self.broadcast_all();
     }
@@ -759,5 +967,153 @@ mod tests {
             "poller wakeup took too long: {:?}",
             wake_elapsed
         );
+    }
+
+    fn make_two_page_project(
+        to_plc: Option<&str>,
+        from_plc: Option<&str>,
+    ) -> Arc<ProjectSchema> {
+        Arc::new(ProjectSchema {
+            schema_version: "1.0".to_string(),
+            metadata: ProjectMetadata {
+                name: "PageRegTest".to_string(),
+                default_page_id: "page_0".to_string(),
+                page_change_to_plc: to_plc.map(str::to_string),
+                page_change_from_plc: from_plc.map(str::to_string),
+                ..Default::default()
+            },
+            pages: vec![
+                PageDef {
+                    id: "page_0".to_string(),
+                    number: 0,
+                    title: "Main Menu".to_string(),
+                    layout_mode: "pixel".to_string(),
+                    canvas_width: 640,
+                    canvas_height: 464,
+                    grid_cols: 12,
+                    grid_rows: 8,
+                    background_color: "#081b4d".to_string(),
+                    primitives: vec![],
+                    templates: vec![],
+                },
+                PageDef {
+                    id: "page_12".to_string(),
+                    number: 12,
+                    title: "Spiral Overlay".to_string(),
+                    layout_mode: "pixel".to_string(),
+                    canvas_width: 640,
+                    canvas_height: 464,
+                    grid_cols: 12,
+                    grid_rows: 8,
+                    background_color: "#081b4d".to_string(),
+                    primitives: vec![],
+                    templates: vec![],
+                },
+            ],
+            alarms: vec![],
+            messages: BTreeMap::new(),
+            message_styles: BTreeMap::new(),
+        })
+    }
+
+    #[test]
+    fn reports_current_page_to_plc_and_respects_read_only() {
+        let project = make_two_page_project(Some("N452:0"), None);
+        let driver = Arc::new(MockDriver::new(false, false));
+        driver.connect().unwrap();
+        // Seed register with sentinel 99 so we prove page 0 is actively written
+        driver.write("N452:0", &JsonValue::Int(99)).unwrap();
+
+        let log_path = std::env::temp_dir().join(format!(
+            "pm_page_report_test_{}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&log_path);
+        let logger = Arc::new(HmiLogger::new(&log_path));
+
+        let drv_trait: Arc<dyn PlcDriver> = driver.clone();
+        let poller = DemandPoller::new(project, drv_trait, logger, 200, 1000);
+        poller.register_client("c1", "page_0", Arc::new(|_| true));
+
+        // Startup poll writes page 0
+        poller.poll_once();
+        let val = driver.read(&["N452:0".to_string()]).unwrap();
+        assert_eq!(val.get("N452:0").and_then(|v| v.as_i64()), Some(0));
+
+        // Page switch to page_12 writes 12
+        poller.set_client_page("c1", "page_12");
+        poller.poll_once();
+        let val = driver.read(&["N452:0".to_string()]).unwrap();
+        assert_eq!(val.get("N452:0").and_then(|v| v.as_i64()), Some(12));
+
+        // Reconnect clears reported cache and re-writes active page 12
+        driver.write("N452:0", &JsonValue::Int(77)).unwrap();
+        driver.disconnect();
+        poller.poll_once(); // reconnects and re-writes 12
+        let val = driver.read(&["N452:0".to_string()]).unwrap();
+        assert_eq!(val.get("N452:0").and_then(|v| v.as_i64()), Some(12));
+
+        // Read-only mode blocks page report writes without failing poll
+        driver.set_read_only(true);
+        poller.set_client_page("c1", "page_0");
+        poller.poll_once();
+        let val = driver.read(&["N452:0".to_string()]).unwrap();
+        assert_eq!(val.get("N452:0").and_then(|v| v.as_i64()), Some(12));
+
+        let _ = std::fs::remove_file(&log_path);
+    }
+
+    #[test]
+    fn navigates_clients_when_page_change_from_plc_changes() {
+        let project = make_two_page_project(Some("N452:0"), Some("N453:0"));
+        let driver = Arc::new(MockDriver::new(false, false));
+        driver.connect().unwrap();
+        // Pre-populate stale value 12 before startup to prove baseline capture does not hijack startup page 0
+        driver.write("N453:0", &JsonValue::Int(12)).unwrap();
+
+        let log_path = std::env::temp_dir().join(format!(
+            "pm_page_from_plc_test_{}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&log_path);
+        let logger = Arc::new(HmiLogger::new(&log_path));
+
+        let drv_trait: Arc<dyn PlcDriver> = driver.clone();
+        let poller = DemandPoller::new(project, drv_trait, logger, 200, 1000);
+        let received = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recv_cb = Arc::clone(&received);
+        poller.register_client(
+            "c1",
+            "page_0",
+            Arc::new(move |msg: &str| {
+                recv_cb.lock().unwrap().push(msg.to_string());
+                true
+            }),
+        );
+
+        // First poll captures baseline 12 without navigating away from page_0
+        poller.poll_once();
+        assert_eq!(poller.client_page("c1").as_deref(), Some("page_0"));
+
+        // PLC changes N453:0 to 0 then 12 -> HMI navigates to page_12 and echoes 12 to N452:0
+        driver.write("N453:0", &JsonValue::Int(0)).unwrap();
+        poller.poll_once();
+        received.lock().unwrap().clear();
+
+        driver.write("N453:0", &JsonValue::Int(12)).unwrap();
+        poller.poll_once();
+        assert_eq!(poller.client_page("c1").as_deref(), Some("page_12"));
+        assert!(
+            received
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m.contains(r#""type":"navigate""#) && m.contains(r#""page_id":"page_12""#)),
+            "expected navigate broadcast to page_12"
+        );
+        let echoed = driver.read(&["N452:0".to_string()]).unwrap();
+        assert_eq!(echoed.get("N452:0").and_then(|v| v.as_i64()), Some(12));
+
+        let _ = std::fs::remove_file(&log_path);
     }
 }

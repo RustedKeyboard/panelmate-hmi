@@ -274,6 +274,8 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
     config_name = "PanelMate Power Pro Project"
     default_plc = ""
     startup_page_num: int | None = None
+    raw_page_change_to_plc = ""
+    raw_page_change_from_plc = ""
     messages: dict[str, str] = {}
     message_styles: dict[str, dict[str, str]] = {}
     page_directory: dict[int, str] = {}
@@ -296,6 +298,14 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
             config_name = stripped.split(":", 1)[1].strip() or config_name
         elif stripped.startswith("Default PLC Name:"):
             default_plc = stripped.split(":", 1)[1].strip()
+        elif stripped.startswith("Page Change Register to PLC:"):
+            val = stripped.split(":", 1)[1].strip()
+            if val:
+                raw_page_change_to_plc = val
+        elif stripped.startswith("Page Change Register from PLC:"):
+            val = stripped.split(":", 1)[1].strip()
+            if val:
+                raw_page_change_from_plc = val
         elif stripped.startswith("Startup Page:"):
             m = re.search(r"Startup Page:\s*(\d+)", stripped)
             if m:
@@ -933,6 +943,17 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
         else (ordered_pages[0].id if ordered_pages else "page_0")
     )
 
+    def _normalize_page_reg(raw_reg: str) -> str | None:
+        trimmed = raw_reg.strip()
+        if not trimmed:
+            return None
+        norm = normalize_panelmate_expression(trimmed, default_plc)
+        tags = extract_tags(norm)
+        if tags:
+            return tags[0]
+        cleaned = norm.strip().upper()
+        return cleaned or None
+
     return ProjectSchema(
         schema_version="1.0",
         metadata=ProjectMetadata(
@@ -940,6 +961,8 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
             source="PanelMate Power Pro",
             converted_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             default_page_id=default_page_id,
+            page_change_to_plc=_normalize_page_reg(raw_page_change_to_plc),
+            page_change_from_plc=_normalize_page_reg(raw_page_change_from_plc),
         ),
         messages=messages,
         message_styles=message_styles,

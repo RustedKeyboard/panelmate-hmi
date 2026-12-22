@@ -931,6 +931,8 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
     let mut config_name = "PanelMate Power Pro Project".to_string();
     let mut default_plc = String::new();
     let mut startup_page_num: Option<i32> = None;
+    let mut raw_page_change_to_plc = String::new();
+    let mut raw_page_change_from_plc = String::new();
     let mut messages: BTreeMap<String, String> = BTreeMap::new();
     let mut message_styles: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut page_directory: BTreeMap<i32, String> = BTreeMap::new();
@@ -957,6 +959,16 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
             }
         } else if let Some(after) = stripped.strip_prefix("Default PLC Name:") {
             default_plc = after.trim().to_string();
+        } else if let Some(after) = stripped.strip_prefix("Page Change Register to PLC:") {
+            let candidate = after.trim();
+            if !candidate.is_empty() {
+                raw_page_change_to_plc = candidate.to_string();
+            }
+        } else if let Some(after) = stripped.strip_prefix("Page Change Register from PLC:") {
+            let candidate = after.trim();
+            if !candidate.is_empty() {
+                raw_page_change_from_plc = candidate.to_string();
+            }
         } else if let Some(after) = stripped.strip_prefix("Startup Page:") {
             let trimmed_a = after.trim_start();
             let d_end = trimmed_a.bytes().take_while(|b| b.is_ascii_digit()).count();
@@ -1814,6 +1826,25 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
             .unwrap_or_else(|| "page_0".to_string()),
     };
 
+    let normalize_page_reg = |raw: &str| -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let norm = normalize_panelmate_expression(trimmed, &default_plc);
+        let tags = extract_tags(&norm);
+        tags.into_iter().next().or_else(|| {
+            let cleaned = norm.trim().to_uppercase();
+            if cleaned.is_empty() {
+                None
+            } else {
+                Some(cleaned)
+            }
+        })
+    };
+    let page_change_to_plc = normalize_page_reg(&raw_page_change_to_plc);
+    let page_change_from_plc = normalize_page_reg(&raw_page_change_from_plc);
+
     ProjectSchema {
         schema_version: "1.0".to_string(),
         metadata: ProjectMetadata {
@@ -1821,6 +1852,8 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
             source: "PanelMate Power Pro".to_string(),
             converted_at: utc_iso_now(),
             default_page_id,
+            page_change_to_plc,
+            page_change_from_plc,
         },
         messages,
         message_styles,
@@ -1837,6 +1870,8 @@ mod tests {
                                                                                   Configuration Information
    Configuration Name: DEMO_LINE.PPS
    Startup Page: 0
+   Page Change Register to PLC: [n452:0]
+   Page Change Register from PLC: [AUX,N453:0]
 
    PLC Name and Port Table
              Device: Allen-Bradley Data Highway Plus Local Id: 15
@@ -1900,6 +1935,8 @@ mod tests {
         let proj = parse_panelmate_print_report(SYNTHETIC_REPORT);
         assert_eq!(proj.metadata.name, "DEMO_LINE.PPS");
         assert_eq!(proj.metadata.default_page_id, "page_0");
+        assert_eq!(proj.metadata.page_change_to_plc.as_deref(), Some("N452:0"));
+        assert_eq!(proj.metadata.page_change_from_plc.as_deref(), Some("AUX.N453:0"));
         assert_eq!(proj.messages.get("10").map(String::as_str), Some("ALARM ACTIVE"));
         assert_eq!(proj.pages.len(), 1);
         let p0 = &proj.pages[0];

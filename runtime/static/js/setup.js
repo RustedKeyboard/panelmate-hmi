@@ -31,6 +31,10 @@ const el = {
   inpPollMs: document.getElementById("inp-poll-ms"),
   inpReconnectMs: document.getElementById("inp-reconnect-ms"),
   inpTimeoutS: document.getElementById("inp-timeout-s"),
+  inpPageToPlc: document.getElementById("inp-page-to-plc"),
+  inpPageFromPlc: document.getElementById("inp-page-from-plc"),
+  hintPageToPlc: document.getElementById("hint-page-to-plc"),
+  hintPageFromPlc: document.getElementById("hint-page-from-plc"),
   panelDhrio: document.getElementById("panel-dhrio"),
   inpGatewayIp: document.getElementById("inp-gateway-ip"),
   inpDhrioSlot: document.getElementById("inp-dhrio-slot"),
@@ -94,6 +98,31 @@ function escapeAttr(v) {
     .replaceAll(">", "&gt;");
 }
 
+function updatePageRegisterHints(summary) {
+  const toReg = summary?.page_change_to_plc || "";
+  const fromReg = summary?.page_change_from_plc || "";
+  if (el.inpPageToPlc) {
+    el.inpPageToPlc.placeholder = toReg
+      ? `Auto from project: ${toReg}`
+      : "Auto from report (e.g. N452:0)";
+  }
+  if (el.hintPageToPlc) {
+    el.hintPageToPlc.textContent = toReg
+      ? `Detected in project: ${toReg} (leave blank to use project setting; writes when Shadow Mode is off)`
+      : "Writes active page # to PLC when Read-Only Shadow Mode is off";
+  }
+  if (el.inpPageFromPlc) {
+    el.inpPageFromPlc.placeholder = fromReg
+      ? `Auto from project: ${fromReg}`
+      : "Auto from report (e.g. N453:0)";
+  }
+  if (el.hintPageFromPlc) {
+    el.hintPageFromPlc.textContent = fromReg
+      ? `Detected in project: ${fromReg} (leave blank to use project setting)`
+      : "Navigates HMI when PLC changes this register to a valid page #";
+  }
+}
+
 function collectFormConfig() {
   const plcs = {};
   for (const tr of el.plcRows.querySelectorAll("tr")) {
@@ -115,12 +144,16 @@ function collectFormConfig() {
   const slot = Number(el.inpDhrioSlot.value || 3);
   const channel = el.selDhrioChannel.value || "a";
   const defaultPlc = el.inpDefaultPlc.value.trim().toUpperCase() || Object.keys(plcs)[0] || "";
+  const pageToPlc = (el.inpPageToPlc?.value || "").trim().toUpperCase();
+  const pageFromPlc = (el.inpPageFromPlc?.value || "").trim().toUpperCase();
 
   const payload = {
     read_only: el.chkReadOnly.checked,
     kiosk_fullscreen: el.chkKiosk.checked,
+    page_change_to_plc: pageToPlc || null,
+    page_change_from_plc: pageFromPlc || null,
     polling: {
-      interval_ms: Number(el.inpPollMs.value || 500),
+      interval_ms: Number(el.inpPollMs.value || 200),
       reconnect_delay_ms: Number(el.inpReconnectMs.value || 2000),
     },
     driver: {
@@ -167,12 +200,15 @@ function populateFromState(data) {
       `${data.project_summary.name} (${data.project_summary.pages} pages, ${data.project_summary.templates} templates)`;
     showConversionStats(data.project_summary, "Loaded current HMI project.");
   }
+  updatePageRegisterHints(data.project_summary);
 
   const cfg = data.config || {};
   el.chkReadOnly.checked = cfg.read_only !== false;
   el.chkKiosk.checked = Boolean(cfg.kiosk_fullscreen);
-  el.inpPollMs.value = cfg.polling?.interval_ms ?? 500;
+  el.inpPollMs.value = cfg.polling?.interval_ms ?? 200;
   el.inpReconnectMs.value = cfg.polling?.reconnect_delay_ms ?? 2000;
+  if (el.inpPageToPlc) el.inpPageToPlc.value = cfg.page_change_to_plc || "";
+  if (el.inpPageFromPlc) el.inpPageFromPlc.value = cfg.page_change_from_plc || "";
 
   const drv = cfg.driver || {};
   el.selDriver.value = drv.type === "mock" ? "mock" : "pycomm3_dhplus";
@@ -272,6 +308,7 @@ async function handleFileUpload(file) {
       data.summary,
       `Converted "${file.name}" (${data.detected_format}). Ready to configure communications & launch.`
     );
+    updatePageRegisterHints(data.summary);
 
     // Auto-populate PLC route table from the report's PLC Name and Port Table
     const hints = data.comm_hints;

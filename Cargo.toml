@@ -1,6 +1,6 @@
 [package]
 name = "panelmate-hmi"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2021"
 description = "Standalone single-EXE Rust + Web HMI runtime and PanelMate Power Pro configuration converter with built-in Setup Wizard."
 license = "MIT"
