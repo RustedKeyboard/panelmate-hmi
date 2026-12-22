@@ -162,7 +162,9 @@ pub fn parse_dhrio_path_string(
         parts[0], dhrio_slot, channel_name, dhplus_node_dec
     );
     let dhp_ch = channel_name.to_ascii_uppercase();
-    let libplctag_path = format!("1,{},{}:{}", dhrio_slot, dhp_ch, dhplus_node_dec);
+    // libplctag's match_dhp_addr_segment() requires `<A|B>:<src_node>:<dest_node>` (two colons).
+    // `src_node` is ignored on the wire by libplctag; `dest_node` is decimal 0..63.
+    let libplctag_path = format!("1,{},{}:1:{}", dhrio_slot, dhp_ch, dhplus_node_dec);
     Ok(ResolvedDhrioRoute {
         alias: alias.to_uppercase(),
         gateway_ip,
@@ -224,7 +226,7 @@ pub fn resolve_dhrio_routes(
                 let display_path =
                     format!("{}/bp/{}/dhrio-{}/{}", gw.trim(), slot, channel_name, node_dec);
                 let dhp_ch = channel_name.to_ascii_uppercase();
-                let libplctag_path = format!("1,{},{}:{}", slot, dhp_ch, node_dec);
+                let libplctag_path = format!("1,{},{}:1:{}", slot, dhp_ch, node_dec);
                 ResolvedDhrioRoute {
                     alias: alias.clone(),
                     gateway_ip,
@@ -385,36 +387,36 @@ mod tests {
         let r_b = parse_dhrio_path_string("B", "192.168.1.1/bp/5/dhrio-a/21", "slc500", true)
             .unwrap();
         assert_eq!(r_b.dhplus_node_dec, 17);
-        assert_eq!(r_b.libplctag_path, "1,5,A:17");
+        assert_eq!(r_b.libplctag_path, "1,5,A:1:17");
         assert_eq!(r_b.display_path, "192.168.1.1/bp/5/dhrio-a/17");
 
         let r_s = parse_dhrio_path_string("S", "192.168.1.1/bp/5/dhrio-a/22", "slc500", true)
             .unwrap();
         assert_eq!(r_s.dhplus_node_dec, 18);
-        assert_eq!(r_s.libplctag_path, "1,5,A:18");
+        assert_eq!(r_s.libplctag_path, "1,5,A:1:18");
 
         let r_t = parse_dhrio_path_string("T", "192.168.1.1/bp/5/dhrio-a/23", "slc500", true)
             .unwrap();
         assert_eq!(r_t.dhplus_node_dec, 19);
-        assert_eq!(r_t.libplctag_path, "1,5,A:19");
+        assert_eq!(r_t.libplctag_path, "1,5,A:1:19");
 
-        // Channel B uses B:<node_dec>
+        // Channel B uses B:1:<node_dec>
         let r_chb = parse_dhrio_path_string("CHB", "192.168.1.1/bp/5/dhrio-b/10", "plc5", true)
             .unwrap();
         assert_eq!(r_chb.dhplus_node_dec, 8);
-        assert_eq!(r_chb.libplctag_path, "1,5,B:8");
+        assert_eq!(r_chb.libplctag_path, "1,5,B:1:8");
 
         // Decimal mode preserves literal decimal node
         let r_dec = parse_dhrio_path_string("T", "192.168.1.1/bp/5/dhrio-a/23", "slc500", false)
             .unwrap();
         assert_eq!(r_dec.dhplus_node_dec, 23);
-        assert_eq!(r_dec.libplctag_path, "1,5,A:23");
+        assert_eq!(r_dec.libplctag_path, "1,5,A:1:23");
 
         // Explicit 0o prefix overrides decimal mode
         let r_pref =
             parse_dhrio_path_string("T", "192.168.1.1/bp/5/dhrio-a/0o23", "slc500", false).unwrap();
         assert_eq!(r_pref.dhplus_node_dec, 19);
-        assert_eq!(r_pref.libplctag_path, "1,5,A:19");
+        assert_eq!(r_pref.libplctag_path, "1,5,A:1:19");
     }
 
     #[test]
@@ -462,13 +464,13 @@ mod tests {
         let (routes, def) = resolve_dhrio_routes(&cfg).unwrap();
         assert_eq!(def, "A");
         assert_eq!(routes["A"].dhplus_node_dec, 1);
-        assert_eq!(routes["A"].libplctag_path, "1,5,A:1");
+        assert_eq!(routes["A"].libplctag_path, "1,5,A:1:1");
         assert_eq!(routes["A"].probe_address.as_deref(), Some("N7:0"));
         assert_eq!(routes["B"].dhplus_node_dec, 17);
-        assert_eq!(routes["B"].libplctag_path, "1,5,A:17");
+        assert_eq!(routes["B"].libplctag_path, "1,5,A:1:17");
         assert_eq!(routes["S"].dhplus_node_dec, 18);
-        assert_eq!(routes["S"].libplctag_path, "1,5,A:18");
+        assert_eq!(routes["S"].libplctag_path, "1,5,A:1:18");
         assert_eq!(routes["T"].dhplus_node_dec, 19);
-        assert_eq!(routes["T"].libplctag_path, "1,5,A:19");
+        assert_eq!(routes["T"].libplctag_path, "1,5,A:1:19");
     }
 }

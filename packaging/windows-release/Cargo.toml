@@ -1,6 +1,6 @@
 [package]
 name = "panelmate-hmi"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 description = "PanelMate Open HMI standalone Windows single-EXE release manifest (static libplctag + native Edge WebView2)."
 license = "MIT"

@@ -68,7 +68,7 @@ fn format_gateway(route: &ResolvedDhrioRoute) -> String {
 
 /// Build a `libplctag` connection string with explicit `elem_size` and `elem_count=1`.
 ///
-/// For `1756-DHRIO` DH+ routes (`path=1,<slot>,A:<node>` / `B:<node>`), `libplctag`
+/// For `1756-DHRIO` DH+ routes (`path=1,<slot>,A:1:<node>` / `B:1:<node>`), `libplctag`
 /// automatically opens a connected CIP session to the DHRIO DH+ Channel Object (`0xA6`),
 /// so `use_connected_msg=1` is omitted.
 #[allow(dead_code)]
@@ -688,7 +688,7 @@ mod tests {
             dhplus_node_dec: node_dec,
             plc_type: plc_type.to_string(),
             display_path: format!("192.168.1.1/bp/5/dhrio-a/{}", node_dec),
-            libplctag_path: format!("1,5,A:{}", node_dec),
+            libplctag_path: format!("1,5,A:1:{}", node_dec),
             probe_address: probe_address.map(str::to_string),
         }
     }
@@ -704,19 +704,19 @@ mod tests {
 
         assert_eq!(
             build_tag_string(&plc5, &f_addr),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1&plc=plc5&elem_size=4&elem_count=1&name=F8:4"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:1&plc=plc5&elem_size=4&elem_count=1&name=F8:4"
         );
         assert_eq!(
             build_tag_string(&plc5, &n_addr),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1&plc=plc5&elem_size=2&elem_count=1&name=N7:10"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:1&plc=plc5&elem_size=2&elem_count=1&name=N7:10"
         );
         assert_eq!(
             build_tag_string(&slc, &s_addr),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:19&plc=slc500&elem_size=2&elem_count=1&name=S2:0"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:19&plc=slc500&elem_size=2&elem_count=1&name=S2:0"
         );
         assert_eq!(
             build_tag_string(&slc, &f_addr),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:19&plc=slc500&elem_size=4&elem_count=1&name=F8:4"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:19&plc=slc500&elem_size=4&elem_count=1&name=F8:4"
         );
     }
 
@@ -725,19 +725,19 @@ mod tests {
         let plc5_default = sample_route("A", "plc5", 1, None);
         assert_eq!(
             build_probe_string(&plc5_default),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1&plc=plc5&elem_size=2&elem_count=1&name=S2:0"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:1&plc=plc5&elem_size=2&elem_count=1&name=S2:0"
         );
 
         let plc5_custom = sample_route("BOT", "plc5", 2, Some("N7:0"));
         assert_eq!(
             build_probe_string(&plc5_custom),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:2&plc=plc5&elem_size=2&elem_count=1&name=N7:0"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:2&plc=plc5&elem_size=2&elem_count=1&name=N7:0"
         );
 
         let slc_float_probe = sample_route("T", "slc500", 19, Some("F8:0"));
         assert_eq!(
             build_probe_string(&slc_float_probe),
-            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:19&plc=slc500&elem_size=4&elem_count=1&name=F8:0"
+            "protocol=ab-eip&gateway=192.168.1.1&path=1,5,A:1:19&plc=slc500&elem_size=4&elem_count=1&name=F8:0"
         );
     }
 
@@ -824,7 +824,7 @@ mod tests {
 
         assert_eq!(route_a.get_bool("connected"), Some(true));
         assert_eq!(route_a.get_str("probe_address"), Some("N7:0"));
-        assert_eq!(route_a.get_str("libplctag_path"), Some("1,5,A:1"));
+        assert_eq!(route_a.get_str("libplctag_path"), Some("1,5,A:1:1"));
 
         assert_eq!(route_bot.get_bool("connected"), Some(false));
         assert_eq!(
