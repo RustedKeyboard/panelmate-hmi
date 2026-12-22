@@ -21,9 +21,10 @@ class BaseDriver(ABC):
 
     driver_name: str = "base"
 
-    def __init__(self) -> None:
+    def __init__(self, read_only: bool = False) -> None:
         self._connected: bool = False
         self._last_error: str | None = None
+        self.read_only: bool = read_only
 
     @property
     def connected(self) -> bool:
@@ -54,5 +55,6 @@ class BaseDriver(ABC):
         return {
             "driver": self.driver_name,
             "connected": self._connected,
+            "read_only": self.read_only,
             "last_error": self._last_error,
         }

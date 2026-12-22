@@ -129,6 +129,54 @@ def test_fastapi_websocket_actions_watchdog_disconnect_and_sqlite_logs(tmp_path:
         assert any(r["event"] == "CONNECTED" for r in comms_logs)
 
 
+def test_read_only_shadow_mode_blocks_writes_but_allows_navigation(tmp_path: Path):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "project_file": str(ROOT_DIR / "sample_project.json"),
+                "database_path": str(tmp_path / "ro_hmi.sqlite3"),
+                "read_only": True,
+                "polling": {"interval_ms": 100, "reconnect_delay_ms": 500},
+                "driver": {"type": "mock", "mock": {"simulate_process": False}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = create_app(config_path=cfg_path)
+    with TestClient(app) as client:
+        health = client.get("/api/health").json()
+        assert health["read_only"] is True
+        assert health["driver"]["read_only"] is True
+
+        with client.websocket_connect("/ws") as ws:
+            welcome = ws.receive_json()
+            assert welcome["read_only"] is True
+
+            # Discrete RESET write must be blocked (B3:0/1 stays 1)
+            ws.send_json({"type": "action", "template_id": "p1_btn_stop"})
+            ack = _recv_until(ws, "action_ack")
+            assert ack["ok"] is False
+            assert "READ-ONLY" in (ack.get("error") or "")
+            assert app.state.hmi.driver._read_single("B3:0/1") == 1
+
+            # Momentary press must be blocked (B3:0/2 stays 0)
+            ws.send_json({"type": "momentary_press", "template_id": "p1_btn_jog", "address": "B3:0/2"})
+            ack_m = _recv_until(ws, "action_ack")
+            assert ack_m["ok"] is False
+            assert "READ-ONLY" in (ack_m.get("error") or "")
+            assert app.state.hmi.driver._read_single("B3:0/2") == 0
+
+            # GOTO_PAGE navigation must STILL work in read-only shadow mode
+            ws.send_json({"type": "action", "action_type": "GOTO_PAGE", "target_page": "page_2"})
+            nav = _recv_until(ws, "navigate")
+            assert nav["page_id"] == "page_2"
+
+        action_logs = client.get("/api/logs/actions").json()
+        assert sum(1 for r in action_logs if r["action_type"] == "WRITE_BLOCKED_READ_ONLY") >= 2
+
+
 def _recv_until(ws, expected_type: str, max_msgs: int = 10) -> dict:
     for _ in range(max_msgs):
         msg = ws.receive_json()

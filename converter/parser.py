@@ -226,6 +226,11 @@ def _parse_action(raw: str) -> WriteAction:
 
 def parse_report_text(text: str) -> ProjectSchema:
     """Parse a PanelMate Power Pro plain-text Configuration Report into ProjectSchema."""
+    from .panelmate_report_parser import is_panelmate_print_report, parse_panelmate_print_report
+
+    if is_panelmate_print_report(text):
+        return parse_panelmate_print_report(text)
+
     metadata = ProjectMetadata(converted_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     messages: dict[str, str] = {}
     alarms: list[AlarmDef] = []
@@ -492,5 +497,9 @@ def parse_report_text(text: str) -> ProjectSchema:
 
 def parse_report_file(report_path: str | Path) -> ProjectSchema:
     path = Path(report_path)
-    text = path.read_text(encoding="utf-8")
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
     return parse_report_text(text)

@@ -14,17 +14,21 @@ class ExpressionError(ValueError):
 
 
 # Canonical Allen-Bradley PLC-5 / SLC 500 address pattern:
-#   N7:10, N7:25/0, B3:0/1, B3:0, F8:2, T4:0.ACC, C5:1.DN, I:1/0, O:2/3
-PLC_TAG_RE = re.compile(
-    r"\b(?:[NBFSTCR]\d+:\d+(?:/\d+|\.(?:ACC|PRE|EN|TT|DN|CU|CD|OV|UN))?|[IO]:\d+(?:\.\d+)?(?:/\d+)?)\b",
-    re.IGNORECASE,
+#   N7:10, N7:25/0, B3:0/1, B3:0, B3/7, F8:2, T4:0.ACC, C5:1.DN, I:1/0, O:2/3
+#   Optional logical PLC alias prefix: PLC2.B3/6, AUX.F8:4, AUX.N7:30
+_AB_ADDR_CORE = (
+    r"(?:[A-Za-z][A-Za-z0-9_]*\.)?"
+    r"(?:[NBFSTCR]\d+(?::\d+(?:/\d+|\.(?:ACC|PRE|EN|TT|DN|CU|CD|OV|UN))?|/\d+)"
+    r"|[IO]\d*:\d+(?:\.\d+)?(?:/\d+)?)"
 )
+
+PLC_TAG_RE = re.compile(rf"\b{_AB_ADDR_CORE}\b", re.IGNORECASE)
 
 # String literal or token scanner to avoid rewriting inside quotes
 _TOKEN_RE = re.compile(
-    r"""
+    rf"""
     (?P<string>'[^']*'|"[^"]*")
-    |(?P<tag>\b(?:[NBFSTCR]\d+:\d+(?:/\d+|\.(?:ACC|PRE|EN|TT|DN|CU|CD|OV|UN))?|[IO]:\d+(?:\.\d+)?(?:/\d+)?)\b)
+    |(?P<tag>\b{_AB_ADDR_CORE}\b)
     |(?P<neq><>)
     |(?P<cmp>==|!=|<=|>=)
     |(?P<eq>=)

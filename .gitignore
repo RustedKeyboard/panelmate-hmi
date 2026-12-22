@@ -6,3 +6,9 @@ __pycache__/
 *.sqlite3-wal
 *.sqlite3-shm
 .DS_Store
+target/
+packaging/windows-release/target/
+dist/
+data/
+*.jsonl
+

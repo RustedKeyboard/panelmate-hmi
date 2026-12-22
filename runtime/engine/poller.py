@@ -271,6 +271,22 @@ class DemandPoller:
                     except ExpressionError:
                         secondary_value = None
 
+                if tpl.options.get("message_display") and value is not None:
+                    try:
+                        msg_key = str(int(value))
+                    except (TypeError, ValueError):
+                        msg_key = ""
+                    if msg_key and msg_key in self.project.messages:
+                        style = self.project.message_styles.get(msg_key, {})
+                        matched_state = {
+                            "index": 0,
+                            "label": self.project.messages[msg_key],
+                            "fg": style.get("fg", "#f1f5f9"),
+                            "bg": style.get("bg", "#0f172a"),
+                            "blink": False,
+                            "expression": tpl.value_expression or "",
+                        }
+
                 templates_out[tpl.id] = {
                     "state": matched_state,
                     "value": value,

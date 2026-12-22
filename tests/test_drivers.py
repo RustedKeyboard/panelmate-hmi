@@ -166,3 +166,88 @@ def test_opcua_driver_topic_prefix_and_operations():
     asyncio.run(_run())
     assert "ns=2;s=[Line4_PLC5]N7:10" in requested_nodes
     assert "ns=2;s=[Line4_PLC5]B3:0/1" in requested_nodes
+
+
+def test_pycomm3_dhrio_multi_plc_routing_octal_normalization_and_read_only():
+    from runtime.drivers.pycomm3_dhplus import (
+        build_dhrio_path,
+        encode_plc5_logical_address,
+        normalize_dhrio_path,
+        normalize_slc_address,
+        parse_plc5_address,
+    )
+
+    # Path & octal node helpers (octal 21 = decimal 17, octal 22 = decimal 18)
+    assert normalize_dhrio_path("192.168.1.10/bp/3/a/2") == "192.168.1.10/bp/3/dhrio-a/2"
+    assert normalize_dhrio_path("192.168.1.10/bp/3/b/17") == "192.168.1.10/bp/3/dhrio-b/17"
+    assert build_dhrio_path("192.168.1.10", 3, "a", "21", octal=True) == "192.168.1.10/bp/3/dhrio-a/17"
+    assert build_dhrio_path("192.168.1.10", 3, "b", "21", octal=False) == "192.168.1.10/bp/3/dhrio-b/21"
+
+    # B<file>/<bit> normalization fixes pycomm3 float-division bug
+    assert normalize_slc_address("B10/33") == "B10:2/1"
+    assert normalize_slc_address("B300/106") == "B300:6/10"
+
+    # PLC-5 address parsing & >255 file logical binary address encoding
+    p5 = parse_plc5_address("B300/106")
+    assert p5["file_type"] == "B" and p5["file_number"] == 300 and p5["element"] == 6 and p5["bit"] == 10
+    assert encode_plc5_logical_address(300, 6) == b"\x07\x00\xff\x2c\x01\x06"
+    assert encode_plc5_logical_address(7, 10) == b"\x07\x00\x07\x0a"
+
+    opened_paths: list[str] = []
+    read_log: list[tuple[str, tuple]] = []
+
+    class FakeMultiSLC:
+        def __init__(self, path: str, init_tags: bool = False):
+            self.path = path
+            self._cfg = {}
+
+        def open(self) -> bool:
+            opened_paths.append(self.path)
+            return True
+
+        def close(self) -> None:
+            pass
+
+        def read(self, *tags):
+            read_log.append((self.path, tags))
+            if len(tags) == 1:
+                return SimpleNamespace(tag=tags[0], value=42, error=None)
+            return [SimpleNamespace(tag=t, value=100 + i, error=None) for i, t in enumerate(tags)]
+
+        def write(self, pair):
+            return SimpleNamespace(tag=pair[0], value=pair[1], error=None)
+
+    async def _run():
+        drv = Pycomm3DHPlusDriver(
+            gateway_ip="192.168.1.10",
+            dhrio_slot=3,
+            dhrio_channel="a",
+            dhplus_nodes_octal=True,
+            default_plc="PLC1",
+            plcs={
+                "PLC1": {"plc_type": "plc5", "dhplus_node": "2"},
+                "PLC2": {"plc_type": "slc500", "dhplus_node": "21"},
+            },
+            read_only=True,
+            slc_driver_cls=FakeMultiSLC,
+        )
+        await drv.connect()
+        assert opened_paths == [
+            "192.168.1.10/bp/3/dhrio-a/2",
+            "192.168.1.10/bp/3/dhrio-a/17",
+        ]
+
+        vals = await drv.read(["N7:10", "PLC2.B10/33"])
+        assert vals == {"N7:10": 42, "PLC2.B10/33": 42}
+        # Verify B10/33 was normalized to B10:2/1 and routed to PLC2 (decimal 17 = octal 21)
+        assert ("192.168.1.10/bp/3/dhrio-a/2", ("N7:10",)) in read_log
+        assert ("192.168.1.10/bp/3/dhrio-a/17", ("B10:2/1",)) in read_log
+
+        # Read-only shadow lock MUST reject all writes
+        with pytest.raises(PLCDriverError, match="Read-only shadow mode"):
+            await drv.write("PLC2.B10/33", 1)
+
+        await drv.disconnect()
+
+    asyncio.run(_run())
+

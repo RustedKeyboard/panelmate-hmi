@@ -92,7 +92,12 @@ def create_app(
         logger = HMILogger(db_path)
         logger.initialize()
 
-        driver = driver_override if driver_override is not None else create_driver(cfg.driver)
+        driver = (
+            driver_override
+            if driver_override is not None
+            else create_driver(cfg.driver, read_only=cfg.read_only)
+        )
+        driver.read_only = cfg.read_only
         try:
             await driver.connect()
         except PLCDriverError as exc:
@@ -182,6 +187,7 @@ def create_app(
         return {
             "status": "ok" if ctx.poller.comms_ok else "degraded",
             "driver": ctx.driver.get_status(),
+            "read_only": ctx.config.read_only,
             "comms_ok": ctx.poller.comms_ok,
             "comms_reason": ctx.poller.comms_reason,
             "connected_clients": len(ctx.client_sockets),
@@ -256,6 +262,7 @@ def create_app(
                     "type": "welcome",
                     "client_id": client_id,
                     "driver_type": ctx.driver.driver_name,
+                    "read_only": ctx.config.read_only,
                     "watchdog_timeout_ms": ctx.config.watchdog.momentary_timeout_ms,
                     "project": ctx.project.model_dump(),
                 }
@@ -276,7 +283,27 @@ def create_app(
 
                 elif msg_type == "momentary_press":
                     address, press_val, release_val, tpl_id = _resolve_momentary_params(ctx, current_page, msg)
-                    if address:
+                    if ctx.config.read_only:
+                        await ctx.logger.log_operator_action(
+                            client_id,
+                            current_page,
+                            tpl_id,
+                            "WRITE_BLOCKED_READ_ONLY",
+                            address,
+                            press_val,
+                            False,
+                            "Read-only shadow mode: PLC writes are disabled",
+                        )
+                        await ws.send_json(
+                            {
+                                "type": "action_ack",
+                                "action": "MOMENTARY_PRESS",
+                                "address": address,
+                                "ok": False,
+                                "error": "READ-ONLY SHADOW MODE: PLC writes are disabled",
+                            }
+                        )
+                    elif address:
                         ok = await ctx.watchdog.press(
                             client_id=client_id,
                             address=address,
@@ -410,6 +437,28 @@ async def _handle_discrete_action(
         return
 
     norm_addr = address.strip().upper()
+    if ctx.config.read_only:
+        await ctx.logger.log_operator_action(
+            client_id,
+            current_page,
+            tpl_id,
+            "WRITE_BLOCKED_READ_ONLY",
+            norm_addr,
+            None,
+            False,
+            "Read-only shadow mode: PLC writes are disabled",
+        )
+        await ws.send_json(
+            {
+                "type": "action_ack",
+                "action": action_type,
+                "template_id": tpl_id,
+                "address": norm_addr,
+                "ok": False,
+                "error": "READ-ONLY SHADOW MODE: PLC writes are disabled",
+            }
+        )
+        return
     write_val: Any = None
 
     if action_type == "SET":

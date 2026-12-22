@@ -96,12 +96,23 @@ function stepFontScale(delta) {
 }
 
 // ---------- Page Navigation ----------
-function selectPage(pageId, notifyServer = true) {
+const pageHistory = [];
+
+function selectPage(pageId, notifyServer = true, pushHistory = true) {
   if (!state.project) return;
   const page = state.project.pages.find((p) => p.id === pageId) || state.project.pages[0];
   if (!page) return;
 
+  if (pushHistory && state.currentPageId && state.currentPageId !== page.id) {
+    pageHistory.push(state.currentPageId);
+    if (pageHistory.length > 50) pageHistory.shift();
+  }
+
   state.currentPageId = page.id;
+  const appEl = document.getElementById("hmi-shell");
+  if (appEl) {
+    appEl.classList.toggle("pixel-nav-mode", page.layout_mode === "pixel");
+  }
   dom.pageSubtitle.textContent = `PAGE ${page.number}: ${page.title.toUpperCase()}`;
   renderer.renderPage(page);
   renderPageTabs();
@@ -111,6 +122,16 @@ function selectPage(pageId, notifyServer = true) {
   }
   if (state.lastPayload && state.lastPayload.page_id === page.id) {
     renderer.applyStateUpdate(state.lastPayload);
+  }
+}
+
+function goPrevPage() {
+  if (pageHistory.length > 0) {
+    const prevId = pageHistory.pop();
+    selectPage(prevId, true, false);
+  } else if (state.project && state.project.pages.length > 0) {
+    const defId = state.project.metadata?.default_page_id || state.project.pages[0].id;
+    selectPage(defId, true, false);
   }
 }
 
@@ -316,12 +337,21 @@ document.querySelectorAll(".keypad-bumps [data-bump]").forEach((btn) => {
 
 // ---------- Renderer & WebSocket Setup ----------
 const renderer = new PageRenderer({
+  canvasEl: document.getElementById("hmi-canvas"),
   gridEl: dom.hmiGrid,
   svgEl: dom.hmiPrimitivesSvg,
+  overlaySvgEl: document.getElementById("hmi-overlay-svg"),
   onDiscreteAction: (templateId, action) => {
     if (action.type === "GOTO_PAGE" && action.target_page) {
-      selectPage(action.target_page, true);
-      wsClient.sendDiscreteAction(templateId, action);
+      if (action.target_page === "__PREV_PAGE__") {
+        goPrevPage();
+      } else if (action.target_page === "__OFFLINE__") {
+        setDrawerOpen(true);
+        showToast("PanelMate Offline / Diagnostics");
+      } else {
+        selectPage(action.target_page, true);
+        wsClient.sendDiscreteAction(templateId, action);
+      }
     } else {
       wsClient.sendDiscreteAction(templateId, action);
     }
@@ -337,16 +367,30 @@ const renderer = new PageRenderer({
     showToast("Alarm acknowledged");
   },
   onEditValue: (editCtx) => {
+    if (state.readOnly) {
+      showToast("Read-Only Shadow Mode: PLC writes are disabled", "warn");
+      return;
+    }
     openKeypad(editCtx);
   },
 });
 
 const wsClient = new HMIWebSocketClient({
   onWelcome: (msg) => {
+    if (msg.setup_required) {
+      window.location.href = "/setup";
+      return;
+    }
     state.project = msg.project;
     state.driverType = msg.driver_type || "unknown";
+    state.readOnly = Boolean(msg.read_only);
     dom.projectTitle.textContent = msg.project?.metadata?.name || "PanelMate Open HMI";
     dom.driverPill.textContent = `DRIVER: ${state.driverType.toUpperCase()}`;
+
+    const roPill = document.getElementById("readonly-pill");
+    if (roPill) {
+      roPill.classList.toggle("hidden", !state.readOnly);
+    }
 
     const isMock = state.driverType === "mock";
     dom.tabSimBtn.classList.toggle("hidden", !isMock);

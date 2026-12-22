@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PanelMate Open HMI — Setup Wizard &amp; Communications</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231e3a8a'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='%23fff' font-family='monospace' font-size='14' font-weight='bold'%3EPM%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/setup.css" />
+</head>
+<body>
+  <div class="wizard-shell">
+    <header class="wizard-header">
+      <div class="wizard-brand">
+        <span class="brand-badge">PM</span>
+        <div>
+          <h1>PanelMate Open HMI — Configuration Wizard</h1>
+          <p class="subtitle">Import a PanelMate Power Pro report, configure PLC communications, test live links, and launch the shop-floor HMI.</p>
+        </div>
+      </div>
+      <div class="wizard-header-actions">
+        <span class="backend-pill" id="backend-pill">ENGINE: RUST</span>
+        <a href="/" class="btn secondary hidden" id="btn-back-hmi">&larr; Return to Live HMI</a>
+      </div>
+    </header>
+
+    <!-- Optional Supervisor PIN Lock Gate -->
+    <section class="pin-gate card hidden" id="pin-gate">
+      <h2>&#128274; Supervisor PIN Required</h2>
+      <p>Enter the configured Supervisor PIN to modify HMI program or PLC communication settings.</p>
+      <div class="pin-row">
+        <input type="password" id="pin-unlock-input" placeholder="Enter PIN" autocomplete="off" />
+        <button type="button" class="btn primary" id="btn-pin-unlock">Unlock Setup</button>
+      </div>
+      <div class="status-banner error hidden" id="pin-error"></div>
+    </section>
+
+    <main class="wizard-body" id="wizard-main">
+      <!-- Data Folder Banner -->
+      <div class="info-strip">
+        <div><strong>Portable Data Folder:</strong> <code id="data-dir-label">--</code></div>
+        <div><strong>Active Project:</strong> <span id="active-project-label">Not configured yet</span></div>
+      </div>
+
+      <!-- Step 1: Import & Convert Program -->
+      <section class="card step-card">
+        <div class="step-header">
+          <span class="step-num">1</span>
+          <div>
+            <h2>Import &amp; Convert PanelMate Program</h2>
+            <p>Drop a <strong>PanelMate Power Pro Configuration Report (.txt)</strong> printed via Generic / Text Only, or an existing <code>project.json</code>.</p>
+          </div>
+        </div>
+
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Select PanelMate report file">
+          <input type="file" id="file-input" accept=".txt,.json,.csv" hidden />
+          <div class="dropzone-icon">&#128196;</div>
+          <div class="dropzone-title">Drop PanelMate <code>.txt</code> Report or <code>project.json</code> here</div>
+          <div class="dropzone-sub">or click to browse your PC / USB drive</div>
+        </div>
+
+        <div class="convert-summary hidden" id="convert-summary">
+          <div class="summary-grid">
+            <div class="stat-box"><span class="stat-label">Configuration</span><strong id="stat-name">--</strong></div>
+            <div class="stat-box"><span class="stat-label">Pages</span><strong id="stat-pages">0</strong></div>
+            <div class="stat-box"><span class="stat-label">Templates</span><strong id="stat-templates">0</strong></div>
+            <div class="stat-box"><span class="stat-label">Messages</span><strong id="stat-messages">0</strong></div>
+            <div class="stat-box"><span class="stat-label">Unique PLC Tags</span><strong id="stat-tags">0</strong></div>
+          </div>
+          <div class="status-banner success" id="convert-msg"></div>
+        </div>
+        <div class="status-banner error hidden" id="convert-error"></div>
+      </section>
+
+      <!-- Step 2: PLC Communication Settings -->
+      <section class="card step-card">
+        <div class="step-header">
+          <span class="step-num">2</span>
+          <div>
+            <h2>PLC Communication &amp; Safety Settings</h2>
+            <p>Configure how the HMI talks to your PLCs. Communication paths are kept strictly in <code>config.json</code> (never embedded in <code>project.json</code>).</p>
+          </div>
+        </div>
+
+        <!-- Hardware-Safe Shadow Mode Callout -->
+        <label class="shadow-toggle-box" for="chk-read-only">
+          <input type="checkbox" id="chk-read-only" checked />
+          <div>
+            <strong>Read-Only Shadow Mode (Recommended for Parallel Testing)</strong>
+            <span>Blocks 100% of PLC writes at both the server and driver layers so you can safely test alongside the original PanelMate without disturbing live production. Uncheck only when ready for live operator control.</span>
+          </div>
+        </label>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="sel-driver">Communication Driver</label>
+            <select id="sel-driver">
+              <option value="pycomm3_dhplus">Allen-Bradley 1756-DHRIO Bridge (DH+ &rarr; PLC-5 / SLC 500)</option>
+              <option value="mock">Mock PLC Simulator (Offline Demo / Testing)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="inp-poll-ms">Poll Interval (ms)</label>
+            <input type="number" id="inp-poll-ms" min="50" max="10000" step="50" value="500" />
+            <small>500 ms recommended for DH+ networks</small>
+          </div>
+          <div class="field">
+            <label for="inp-reconnect-ms">Reconnect Delay (ms)</label>
+            <input type="number" id="inp-reconnect-ms" min="200" max="60000" step="200" value="2000" />
+          </div>
+          <div class="field">
+            <label for="inp-timeout-s">PLC Timeout (seconds)</label>
+            <input type="number" id="inp-timeout-s" min="1" max="30" step="0.5" value="5" />
+          </div>
+        </div>
+
+        <!-- 1756-DHRIO Panel -->
+        <div class="driver-panel" id="panel-dhrio">
+          <h3>ControlLogix 1756-DHRIO Gateway Settings</h3>
+          <div class="form-grid">
+            <div class="field">
+              <label for="inp-gateway-ip">1756-ENBT / EN2T Gateway IP</label>
+              <input type="text" id="inp-gateway-ip" placeholder="e.g. 192.168.1.10" />
+            </div>
+            <div class="field">
+              <label for="inp-dhrio-slot">1756-DHRIO Chassis Slot</label>
+              <input type="number" id="inp-dhrio-slot" min="0" max="16" value="3" />
+            </div>
+            <div class="field">
+              <label for="sel-dhrio-channel">Default DH+ Channel</label>
+              <select id="sel-dhrio-channel">
+                <option value="a">Channel A (Port 2)</option>
+                <option value="b">Channel B (Port 3)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sel-default-plc">Default PLC Alias</label>
+              <input type="text" id="inp-default-plc" placeholder="e.g. PLC1" />
+            </div>
+          </div>
+
+          <label class="inline-check" for="chk-octal">
+            <input type="checkbox" id="chk-octal" checked />
+            <span>DH+ Node numbers are <strong>Octal (0&ndash;77)</strong> (matches PanelMate &amp; PLC-5 rotary switches)</span>
+          </label>
+
+          <div class="plc-table-header">
+            <h4>PLC Route Table <small>(Auto-filled when you import a PanelMate .txt report)</small></h4>
+            <button type="button" class="btn secondary small" id="btn-add-plc">+ Add PLC Row</button>
+          </div>
+          <div class="table-wrap">
+            <table class="plc-table">
+              <thead>
+                <tr>
+                  <th>PLC Alias</th>
+                  <th>Processor Type</th>
+                  <th>DH+ Node</th>
+                  <th>Channel Override</th>
+                  <th>Slot Override</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="plc-rows"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Kiosk & Security -->
+        <div class="sub-panel">
+          <h3>Shop-Floor Kiosk &amp; Access Security</h3>
+          <div class="form-grid">
+            <div class="field">
+              <label for="inp-setup-pin">Supervisor PIN (Optional)</label>
+              <input type="password" id="inp-setup-pin" placeholder="Leave blank to keep unlocked" autocomplete="new-password" />
+              <small id="pin-status-hint">Blank = unlocked during commissioning. Enter digits to lock Setup &amp; Comms.</small>
+            </div>
+            <div class="field checkbox-field">
+              <label class="inline-check" for="chk-kiosk">
+                <input type="checkbox" id="chk-kiosk" />
+                <span>Launch desktop window in <strong>Fullscreen Kiosk Mode</strong></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 3: Test & Launch -->
+      <section class="card step-card">
+        <div class="step-header">
+          <span class="step-num">3</span>
+          <div>
+            <h2>Test Live Communications &amp; Launch HMI</h2>
+            <p>Verify connectivity to each PLC node in read-only mode, then save <code>config.json</code> and hot-reload the HMI runtime.</p>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" class="btn secondary" id="btn-test-comms">&#128268; Test Connections</button>
+          <button type="button" class="btn primary large" id="btn-save-launch">&#9654; Save &amp; Launch HMI</button>
+        </div>
+
+        <div id="test-results" class="test-results hidden"></div>
+        <div id="apply-status" class="status-banner hidden"></div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/static/js/setup.js"></script>
+</body>
+</html>

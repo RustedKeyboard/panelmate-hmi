@@ -1,0 +1,19 @@
+[package]
+name = "panelmate-hmi"
+version = "1.0.0"
+edition = "2021"
+description = "Standalone single-EXE Rust + Web HMI runtime and PanelMate Power Pro configuration converter with built-in Setup Wizard."
+license = "MIT"
+
+[[bin]]
+name = "PanelMateHMI"
+path = "src/main.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("libplctag", "webview2"))'] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
