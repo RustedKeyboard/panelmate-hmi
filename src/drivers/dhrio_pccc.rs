@@ -186,6 +186,9 @@ fn slc_file_type_byte(ftype: char) -> Result<u8, String> {
     }
 }
 
+static NEXT_CONN_SERIAL: std::sync::atomic::AtomicU16 =
+    std::sync::atomic::AtomicU16::new(0x1357);
+
 struct DhrioSession {
     stream: TcpStream,
     session_handle: u32,
@@ -193,6 +196,7 @@ struct DhrioSession {
     conn_serial: u16,
     seq_count: u16,
     tns: u16,
+    route: ResolvedDhrioRoute,
 }
 
 impl DhrioSession {
@@ -222,12 +226,15 @@ impl DhrioSession {
         }
 
         // 2. CIP ForwardOpen to 1756-DHRIO -> DH+ node
-        let conn_serial: u16 = 0x1357;
+        let conn_serial: u16 = NEXT_CONN_SERIAL
+            .fetch_add(1, Ordering::Relaxed)
+            .max(1);
         let cip_fo = build_dhrio_forward_open(route, conn_serial);
         let rr_payload = wrap_send_rr_data(&cip_fo);
         let (_cmd, _sh, rr_status, rr_resp) =
             eip_exchange(&mut stream, EIP_SEND_RR_DATA, session_handle, &rr_payload)?;
         if rr_status != 0 {
+            let _ = eip_send_only(&mut stream, EIP_UNREGISTER_SESSION, session_handle, &[]);
             return Err(format!(
                 "ForwardOpen EIP SendRRData failed with status 0x{:08X}",
                 rr_status
@@ -236,6 +243,7 @@ impl DhrioSession {
         let cip_reply = extract_unconnected_cip_reply(&rr_resp)?;
         if cip_reply.len() < 12 || cip_reply[0] != (CIP_FORWARD_OPEN | 0x80) || cip_reply[2] != 0 {
             let gen_err = cip_reply.get(2).copied().unwrap_or(0xFF);
+            let _ = eip_send_only(&mut stream, EIP_UNREGISTER_SESSION, session_handle, &[]);
             return Err(format!(
                 "1756-DHRIO ForwardOpen rejected for {} (CIP status=0x{:02X})",
                 route.display_path, gen_err
@@ -250,6 +258,7 @@ impl DhrioSession {
             conn_serial,
             seq_count: 1,
             tns: 1,
+            route: route.clone(),
         })
     }
 
@@ -433,11 +442,63 @@ impl DhrioSession {
         Ok(true)
     }
 
-    fn close(mut self) {
-        let _ = eip_send_only(&mut self.stream, EIP_UNREGISTER_SESSION, self.session_handle, &[]);
-        let _ = self.conn_serial;
-        let _ = CIP_FORWARD_CLOSE;
+    /// Perform a read-only PCCC diagnostic probe using `override_addr`, the route's
+    /// configured `probe_address`, or `"S2:0"` as fallback. Never writes to the PLC.
+    fn probe_read(
+        &mut self,
+        route: &ResolvedDhrioRoute,
+        override_addr: Option<&str>,
+    ) -> Result<(String, JsonValue), String> {
+        let probe_addr = override_addr
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                route
+                    .probe_address
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("S2:0");
+        let parsed = parse_plc_address(probe_addr)?;
+        let val = self.read_tag(&route.plc_type, &parsed)?;
+        Ok((parsed.normalized, val))
     }
+
+    fn close(mut self) {
+        // Bound shutdown I/O so closing a broken socket never blocks indefinitely.
+        let shutdown_timeout = Duration::from_millis(500);
+        let _ = self.stream.set_read_timeout(Some(shutdown_timeout));
+        let _ = self.stream.set_write_timeout(Some(shutdown_timeout));
+
+        // 1. CIP ForwardClose to release the Class 3 connection on the 1756-DHRIO bridge.
+        let cip_fc = build_dhrio_forward_close(&self.route, self.conn_serial);
+        let rr_payload = wrap_send_rr_data(&cip_fc);
+        let _ = eip_exchange(
+            &mut self.stream,
+            EIP_SEND_RR_DATA,
+            self.session_handle,
+            &rr_payload,
+        );
+
+        // 2. EtherNet/IP UnregisterSession.
+        let _ = eip_send_only(&mut self.stream, EIP_UNREGISTER_SESSION, self.session_handle, &[]);
+    }
+}
+
+/// Standalone read-only PCCC route diagnostic probe: performs RegisterSession + ForwardOpen,
+/// executes a single PCCC read (`probe_address` / `route.probe_address` / `"S2:0"`), and
+/// cleanly closes with CIP ForwardClose + UnregisterSession.
+#[allow(dead_code)]
+pub fn probe_route_pccc(
+    route: &ResolvedDhrioRoute,
+    timeout: Duration,
+    probe_address: Option<&str>,
+) -> Result<(String, JsonValue), String> {
+    let mut sess = DhrioSession::connect(route, timeout)?;
+    let res = sess.probe_read(route, probe_address);
+    sess.close();
+    res
 }
 
 /// Strip PLC-5 PCCC Typed Read descriptor header to get raw element value bytes.
@@ -479,7 +540,7 @@ fn decode_value_from_bytes(parsed: &ParsedPlcAddress, raw: &[u8]) -> Result<Json
     Ok(JsonValue::Int((word_u16 as i16) as i64))
 }
 
-fn build_dhrio_forward_open(route: &ResolvedDhrioRoute, conn_serial: u16) -> Vec<u8> {
+fn build_dhrio_connection_path(route: &ResolvedDhrioRoute) -> Vec<u8> {
     // Route path: Backplane (0x01) -> DHRIO slot, DHRIO Channel (0x02=A / 0x03=B) -> DH+ Node,
     // Class 0x02 (Message Router), Instance 0x01
     let mut path = vec![
@@ -495,6 +556,11 @@ fn build_dhrio_forward_open(route: &ResolvedDhrioRoute, conn_serial: u16) -> Vec
     if path.len() % 2 == 1 {
         path.push(0x00);
     }
+    path
+}
+
+fn build_dhrio_forward_open(route: &ResolvedDhrioRoute, conn_serial: u16) -> Vec<u8> {
+    let path = build_dhrio_connection_path(route);
     let path_words = (path.len() / 2) as u8;
 
     let mut cip = Vec::with_capacity(48 + path.len());
@@ -523,6 +589,29 @@ fn build_dhrio_forward_open(route: &ResolvedDhrioRoute, conn_serial: u16) -> Vec
     // Transport type/trigger (0xA3 = Class 3 server)
     cip.push(0xA3);
     cip.push(path_words);
+    cip.extend_from_slice(&path);
+    cip
+}
+
+fn build_dhrio_forward_close(route: &ResolvedDhrioRoute, conn_serial: u16) -> Vec<u8> {
+    let path = build_dhrio_connection_path(route);
+    let path_words = (path.len() / 2) as u8;
+
+    let mut cip = Vec::with_capacity(20 + path.len());
+    // ForwardClose to Connection Manager (Class 0x06, Instance 0x01)
+    cip.push(CIP_FORWARD_CLOSE);
+    cip.push(0x02);
+    cip.extend_from_slice(&[0x20, 0x06, 0x24, 0x01]);
+    // Priority/Time_tick (0x0A), Time-out_ticks (0x0E)
+    cip.push(0x0A);
+    cip.push(0x0E);
+    // Connection Serial Number, Originator Vendor ID, Originator Serial Number (must match ForwardOpen)
+    cip.extend_from_slice(&conn_serial.to_le_bytes());
+    cip.extend_from_slice(&0x0001u16.to_le_bytes());
+    cip.extend_from_slice(&0x1234_5678u32.to_le_bytes());
+    // Connection Path Size (16-bit words) + Reserved byte (0x00) + Connection Path
+    cip.push(path_words);
+    cip.push(0x00);
     cip.extend_from_slice(&path);
     cip
 }
@@ -652,6 +741,7 @@ struct DriverState {
     connected: bool,
     last_error: Option<String>,
     sessions: BTreeMap<String, DhrioSession>,
+    route_errors: BTreeMap<String, String>,
 }
 
 pub struct NativeDhrioPcccDriver {
@@ -674,14 +764,121 @@ impl NativeDhrioPcccDriver {
                 connected: false,
                 last_error: None,
                 sessions: BTreeMap::new(),
+                route_errors: BTreeMap::new(),
             }),
         })
+    }
+
+    /// Diagnostic helper: test all routes with `ForwardOpen` and, when `probe_pccc` is `true`,
+    /// an additional read-only PCCC read (`route.probe_address` or `"S2:0"`).
+    /// Always closes sessions with `CIP_FORWARD_CLOSE` + `EIP_UNREGISTER_SESSION`.
+    #[allow(dead_code)]
+    pub fn test_routes_with_probe(&self, probe_pccc: bool) -> Vec<RouteTestResult> {
+        let test_timeout = self.timeout.min(Duration::from_secs(3));
+        let mut results = Vec::new();
+        for (alias, route) in &self.routes {
+            results.push(Self::run_route_diagnostic(
+                alias,
+                route,
+                test_timeout,
+                probe_pccc,
+                None,
+            ));
+        }
+        results
+    }
+
+    /// Optional read-only PCCC probe helper for diagnosing a single configured route alias
+    /// with an optional override address (defaults to `route.probe_address` or `"S2:0"`).
+    #[allow(dead_code)]
+    pub fn probe_route_read_only(
+        &self,
+        alias: &str,
+        probe_address: Option<&str>,
+    ) -> Result<RouteTestResult, String> {
+        let key = alias.trim().to_uppercase();
+        let route = self
+            .routes
+            .get(&key)
+            .ok_or_else(|| format!("Unknown PLC alias '{}'", key))?;
+        let test_timeout = self.timeout.min(Duration::from_secs(3));
+        Ok(Self::run_route_diagnostic(
+            &key,
+            route,
+            test_timeout,
+            true,
+            probe_address,
+        ))
+    }
+
+    fn run_route_diagnostic(
+        alias: &str,
+        route: &ResolvedDhrioRoute,
+        timeout: Duration,
+        probe_pccc: bool,
+        override_probe_addr: Option<&str>,
+    ) -> RouteTestResult {
+        match DhrioSession::connect(route, timeout) {
+            Ok(mut sess) => {
+                if !probe_pccc {
+                    sess.close();
+                    return RouteTestResult {
+                        alias: alias.to_string(),
+                        plc_type: route.plc_type.clone(),
+                        cip_path: route.display_path.clone(),
+                        ok: true,
+                        detail: format!(
+                            "EtherNet/IP + 1756-DHRIO ForwardOpen succeeded (path={}, node_dec={})",
+                            route.libplctag_path, route.dhplus_node_dec
+                        ),
+                        backend: "native_pccc".to_string(),
+                    };
+                }
+                let probe_res = sess.probe_read(route, override_probe_addr);
+                sess.close();
+                match probe_res {
+                    Ok((probed_addr, _val)) => RouteTestResult {
+                        alias: alias.to_string(),
+                        plc_type: route.plc_type.clone(),
+                        cip_path: route.display_path.clone(),
+                        ok: true,
+                        detail: format!(
+                            "EtherNet/IP + 1756-DHRIO ForwardOpen + PCCC read {} succeeded (path={}, node_dec={})",
+                            probed_addr, route.libplctag_path, route.dhplus_node_dec
+                        ),
+                        backend: "native_pccc".to_string(),
+                    },
+                    Err(err) => RouteTestResult {
+                        alias: alias.to_string(),
+                        plc_type: route.plc_type.clone(),
+                        cip_path: route.display_path.clone(),
+                        ok: false,
+                        detail: format!(
+                            "ForwardOpen succeeded, but PCCC read failed (path={}, node_dec={}): {}",
+                            route.libplctag_path, route.dhplus_node_dec, err
+                        ),
+                        backend: "native_pccc".to_string(),
+                    },
+                }
+            }
+            Err(err) => RouteTestResult {
+                alias: alias.to_string(),
+                plc_type: route.plc_type.clone(),
+                cip_path: route.display_path.clone(),
+                ok: false,
+                detail: format!(
+                    "{} (path={}, node_dec={})",
+                    err, route.libplctag_path, route.dhplus_node_dec
+                ),
+                backend: "native_pccc".to_string(),
+            },
+        }
     }
 }
 
 impl PlcDriver for NativeDhrioPcccDriver {
     fn driver_name(&self) -> &'static str {
-        "pycomm3_dhplus"
+        "native_pccc"
     }
 
     fn is_connected(&self) -> bool {
@@ -706,6 +903,7 @@ impl PlcDriver for NativeDhrioPcccDriver {
         for (_, s) in old {
             s.close();
         }
+        st.route_errors.clear();
         let mut errors = Vec::new();
         for (alias, route) in &self.routes {
             match DhrioSession::connect(route, self.timeout) {
@@ -713,6 +911,7 @@ impl PlcDriver for NativeDhrioPcccDriver {
                     st.sessions.insert(alias.clone(), sess);
                 }
                 Err(e) => {
+                    st.route_errors.insert(alias.clone(), e.clone());
                     errors.push(format!("{}: {}", alias, e));
                 }
             }
@@ -761,8 +960,14 @@ impl PlcDriver for NativeDhrioPcccDriver {
 
             // Lazy reconnect per PLC session if needed
             if !st.sessions.contains_key(&alias) {
-                if let Ok(sess) = DhrioSession::connect(route, self.timeout) {
-                    st.sessions.insert(alias.clone(), sess);
+                match DhrioSession::connect(route, self.timeout) {
+                    Ok(sess) => {
+                        st.sessions.insert(alias.clone(), sess);
+                        st.route_errors.remove(&alias);
+                    }
+                    Err(err) => {
+                        st.route_errors.insert(alias.clone(), err);
+                    }
                 }
             }
             let sess = st
@@ -772,10 +977,14 @@ impl PlcDriver for NativeDhrioPcccDriver {
 
             match sess.read_tag(&route.plc_type, &parsed) {
                 Ok(val) => {
+                    st.route_errors.remove(&alias);
                     out.insert(key, val);
                 }
                 Err(err) => {
-                    st.sessions.remove(&alias);
+                    if let Some(old_sess) = st.sessions.remove(&alias) {
+                        old_sess.close();
+                    }
+                    st.route_errors.insert(alias.clone(), err.clone());
                     if st.sessions.is_empty() {
                         st.connected = false;
                     }
@@ -815,20 +1024,42 @@ impl PlcDriver for NativeDhrioPcccDriver {
     fn get_status(&self) -> JsonValue {
         let st = self.state.lock().unwrap();
         let mut routes_obj = BTreeMap::new();
+        let mut all_connected = !self.routes.is_empty();
         for (alias, r) in &self.routes {
+            let alias_connected = st.sessions.contains_key(alias);
+            if !alias_connected {
+                all_connected = false;
+            }
+            let probe_addr = r
+                .probe_address
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("S2:0");
             routes_obj.insert(
                 alias.clone(),
                 JsonValue::from_pairs([
                     ("path", JsonValue::from(r.display_path.as_str())),
+                    ("libplctag_path", JsonValue::from(r.libplctag_path.as_str())),
+                    ("dhplus_node_dec", JsonValue::from(r.dhplus_node_dec as i64)),
                     ("plc_type", JsonValue::from(r.plc_type.as_str())),
-                    ("connected", JsonValue::Bool(st.sessions.contains_key(alias))),
+                    ("probe_address", JsonValue::from(probe_addr)),
+                    ("connected", JsonValue::Bool(alias_connected)),
+                    (
+                        "last_error",
+                        st.route_errors
+                            .get(alias)
+                            .map(|e| JsonValue::from(e.as_str()))
+                            .unwrap_or(JsonValue::Null),
+                    ),
                 ]),
             );
         }
         JsonValue::from_pairs([
-            ("driver", JsonValue::from("pycomm3_dhplus")),
+            ("driver", JsonValue::from("native_pccc")),
             ("backend", JsonValue::from("native_pccc")),
             ("connected", JsonValue::Bool(st.connected)),
+            ("all_routes_connected", JsonValue::Bool(all_connected)),
             ("read_only", JsonValue::Bool(self.is_read_only())),
             ("default_plc", JsonValue::from(self.default_plc.as_str())),
             ("routes", JsonValue::Object(routes_obj)),
@@ -843,34 +1074,7 @@ impl PlcDriver for NativeDhrioPcccDriver {
     }
 
     fn test_routes(&self) -> Vec<RouteTestResult> {
-        let test_timeout = self.timeout.min(Duration::from_secs(3));
-        let mut results = Vec::new();
-        for (alias, route) in &self.routes {
-            match DhrioSession::connect(route, test_timeout) {
-                Ok(sess) => {
-                    sess.close();
-                    results.push(RouteTestResult {
-                        alias: alias.clone(),
-                        plc_type: route.plc_type.clone(),
-                        cip_path: route.display_path.clone(),
-                        ok: true,
-                        detail: "EtherNet/IP + 1756-DHRIO ForwardOpen succeeded".to_string(),
-                        backend: "native_pccc".to_string(),
-                    });
-                }
-                Err(err) => {
-                    results.push(RouteTestResult {
-                        alias: alias.clone(),
-                        plc_type: route.plc_type.clone(),
-                        cip_path: route.display_path.clone(),
-                        ok: false,
-                        detail: err,
-                        backend: "native_pccc".to_string(),
-                    });
-                }
-            }
-        }
-        results
+        self.test_routes_with_probe(true)
     }
 }
 
@@ -896,6 +1100,8 @@ mod tests {
     fn enforces_read_only_shadow_mode_and_talks_to_mock_eip_server() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let events = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let events_srv = events.clone();
 
         let srv = thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
@@ -912,17 +1118,29 @@ mod tests {
                 }
                 match cmd {
                     EIP_REGISTER_SESSION => {
+                        events_srv.lock().unwrap().push("REGISTER".to_string());
                         let _ = eip_send_only(&mut sock, EIP_REGISTER_SESSION, 0xCAFE_BABE, &[1, 0, 0, 0]);
                     }
                     EIP_SEND_RR_DATA => {
-                        // Reply ForwardOpen success with O->T conn ID = 0x11223344
-                        let mut cip_reply = vec![CIP_FORWARD_OPEN | 0x80, 0x00, 0x00, 0x00];
-                        cip_reply.extend_from_slice(&0x1122_3344u32.to_le_bytes());
-                        cip_reply.extend_from_slice(&0x5566_7788u32.to_le_bytes());
-                        let rr = wrap_send_rr_data(&cip_reply);
-                        let _ = eip_send_only(&mut sock, EIP_SEND_RR_DATA, 0xCAFE_BABE, &rr);
+                        let cip_req = extract_unconnected_cip_reply(&body).unwrap_or(&[]);
+                        let svc = cip_req.first().copied().unwrap_or(0);
+                        if svc == CIP_FORWARD_CLOSE {
+                            events_srv.lock().unwrap().push("FORWARD_CLOSE".to_string());
+                            let cip_reply = vec![CIP_FORWARD_CLOSE | 0x80, 0x00, 0x00, 0x00];
+                            let rr = wrap_send_rr_data(&cip_reply);
+                            let _ = eip_send_only(&mut sock, EIP_SEND_RR_DATA, 0xCAFE_BABE, &rr);
+                        } else {
+                            events_srv.lock().unwrap().push("FORWARD_OPEN".to_string());
+                            // Reply ForwardOpen success with O->T conn ID = 0x11223344
+                            let mut cip_reply = vec![CIP_FORWARD_OPEN | 0x80, 0x00, 0x00, 0x00];
+                            cip_reply.extend_from_slice(&0x1122_3344u32.to_le_bytes());
+                            cip_reply.extend_from_slice(&0x5566_7788u32.to_le_bytes());
+                            let rr = wrap_send_rr_data(&cip_reply);
+                            let _ = eip_send_only(&mut sock, EIP_SEND_RR_DATA, 0xCAFE_BABE, &rr);
+                        }
                     }
                     EIP_SEND_UNIT_DATA => {
+                        events_srv.lock().unwrap().push("PCCC_READ".to_string());
                         // Reply PLC-5 Typed Read with 16-bit integer 420
                         let mut cip_reply = vec![CIP_EXECUTE_PCCC | 0x80, 0x00, 0x00, 0x00];
                         // Requestor ID (len=7 + 7 bytes)
@@ -934,7 +1152,10 @@ mod tests {
                         let unit = wrap_send_unit_data(0x1122_3344, 1, &cip_reply);
                         let _ = eip_send_only(&mut sock, EIP_SEND_UNIT_DATA, 0xCAFE_BABE, &unit);
                     }
-                    EIP_UNREGISTER_SESSION => break,
+                    EIP_UNREGISTER_SESSION => {
+                        events_srv.lock().unwrap().push("UNREGISTER".to_string());
+                        break;
+                    }
                     _ => break,
                 }
             }
@@ -956,11 +1177,152 @@ mod tests {
         );
 
         let drv = NativeDhrioPcccDriver::new(&cfg, true).unwrap();
+        assert_eq!(drv.driver_name(), "native_pccc");
         drv.connect().unwrap();
+        let st = drv.get_status();
+        assert_eq!(st.get_str("driver"), Some("native_pccc"));
+        assert_eq!(st.get_str("backend"), Some("native_pccc"));
+        assert_eq!(st.get_bool("all_routes_connected"), Some(true));
+
         let vals = drv.read(&["N301:12".to_string()]).unwrap();
         assert_eq!(vals.get("N301:12"), Some(&JsonValue::Int(420)));
         // Read-only shadow mode must block writes at the driver level
         assert!(drv.write("N301:12", &JsonValue::Int(99)).is_err());
+        drv.disconnect();
+        let _ = srv.join();
+
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(
+            recorded,
+            vec![
+                "REGISTER",
+                "FORWARD_OPEN",
+                "PCCC_READ",
+                "FORWARD_CLOSE",
+                "UNREGISTER"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_routes_runs_pccc_probe_and_reports_per_route_status() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        // Spawn mock server that accepts 2 connections:
+        // 1) test_routes() probe succeeds (ForwardOpen + PCCC read + ForwardClose + Unregister)
+        // 2) connect() for route A succeeds, while route BAD points to an unused closed port
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut sock, _) = match listener.accept() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                };
+                loop {
+                    let mut hdr = [0u8; 24];
+                    if sock.read_exact(&mut hdr).is_err() {
+                        break;
+                    }
+                    let cmd = u16::from_le_bytes([hdr[0], hdr[1]]);
+                    let len = u16::from_le_bytes([hdr[2], hdr[3]]) as usize;
+                    let mut body = vec![0u8; len];
+                    if len > 0 && sock.read_exact(&mut body).is_err() {
+                        break;
+                    }
+                    match cmd {
+                        EIP_REGISTER_SESSION => {
+                            let _ = eip_send_only(
+                                &mut sock,
+                                EIP_REGISTER_SESSION,
+                                0xABCD_1234,
+                                &[1, 0, 0, 0],
+                            );
+                        }
+                        EIP_SEND_RR_DATA => {
+                            let cip_req = extract_unconnected_cip_reply(&body).unwrap_or(&[]);
+                            let svc = cip_req.first().copied().unwrap_or(0);
+                            if svc == CIP_FORWARD_CLOSE {
+                                let cip_reply = vec![CIP_FORWARD_CLOSE | 0x80, 0x00, 0x00, 0x00];
+                                let rr = wrap_send_rr_data(&cip_reply);
+                                let _ = eip_send_only(&mut sock, EIP_SEND_RR_DATA, 0xABCD_1234, &rr);
+                            } else {
+                                let mut cip_reply = vec![CIP_FORWARD_OPEN | 0x80, 0x00, 0x00, 0x00];
+                                cip_reply.extend_from_slice(&0x2233_4455u32.to_le_bytes());
+                                cip_reply.extend_from_slice(&0x6677_8899u32.to_le_bytes());
+                                let rr = wrap_send_rr_data(&cip_reply);
+                                let _ = eip_send_only(&mut sock, EIP_SEND_RR_DATA, 0xABCD_1234, &rr);
+                            }
+                        }
+                        EIP_SEND_UNIT_DATA => {
+                            let mut cip_reply = vec![CIP_EXECUTE_PCCC | 0x80, 0x00, 0x00, 0x00];
+                            cip_reply.push(0x07);
+                            cip_reply.extend_from_slice(&[0x01, 0x00, 0x78, 0x56, 0x34, 0x12]);
+                            cip_reply.extend_from_slice(&[0x4F, 0x00, 0x01, 0x00, 0x92]);
+                            cip_reply.extend_from_slice(&7i16.to_le_bytes());
+                            let unit = wrap_send_unit_data(0x2233_4455, 1, &cip_reply);
+                            let _ = eip_send_only(&mut sock, EIP_SEND_UNIT_DATA, 0xABCD_1234, &unit);
+                        }
+                        EIP_UNREGISTER_SESSION => break,
+                        _ => break,
+                    }
+                }
+            }
+        });
+
+        // Reserve an ephemeral port and drop it immediately so route BAD fails TCP connect quickly
+        let dead_port = {
+            let tmp = TcpListener::bind("127.0.0.1:0").unwrap();
+            tmp.local_addr().unwrap().port()
+        };
+
+        let mut cfg = DHPlusDriverConfig::default();
+        cfg.timeout = 0.5;
+        cfg.default_plc = "A".to_string();
+        cfg.plcs.insert(
+            "A".to_string(),
+            DHPlusPLCRoute {
+                plc_type: "plc5".to_string(),
+                path: Some(format!("127.0.0.1:{}/bp/5/dhrio-a/1", port)),
+                probe_address: Some("N7:0".to_string()),
+                ..Default::default()
+            },
+        );
+        cfg.plcs.insert(
+            "BAD".to_string(),
+            DHPlusPLCRoute {
+                plc_type: "slc500".to_string(),
+                path: Some(format!("127.0.0.1:{}/bp/5/dhrio-a/23", dead_port)),
+                ..Default::default()
+            },
+        );
+
+        let drv = NativeDhrioPcccDriver::new(&cfg, true).unwrap();
+
+        // 1) test_routes() runs ForwardOpen + read-only PCCC probe
+        let results = drv.test_routes();
+        let res_a = results.iter().find(|r| r.alias == "A").unwrap();
+        let res_bad = results.iter().find(|r| r.alias == "BAD").unwrap();
+        assert!(res_a.ok, "expected route A probe to succeed: {}", res_a.detail);
+        assert!(res_a.detail.contains("PCCC read N7:0 succeeded"));
+        assert!(!res_bad.ok);
+
+        // 2) connect() connects A and fails BAD -> per-route status reflects mixed state
+        drv.connect().unwrap();
+        let status = drv.get_status();
+        assert_eq!(status.get_bool("connected"), Some(true));
+        assert_eq!(status.get_bool("all_routes_connected"), Some(false));
+        let routes = status.get("routes").unwrap();
+        assert_eq!(routes.get("A").unwrap().get_bool("connected"), Some(true));
+        assert_eq!(
+            routes.get("BAD").unwrap().get_bool("connected"),
+            Some(false)
+        );
+        assert!(routes.get("BAD").unwrap().get_str("last_error").is_some());
+        assert_eq!(
+            routes.get("BAD").unwrap().get_i64("dhplus_node_dec"),
+            Some(19)
+        );
+
         drv.disconnect();
         let _ = srv.join();
     }

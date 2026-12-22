@@ -73,6 +73,8 @@ pub struct DHPlusPLCRoute {
     pub dhrio_slot: Option<u8>,
     pub dhplus_node_octal: Option<bool>,
     pub path: Option<String>,
+    /// Optional read-only diagnostic/connect probe address (e.g. "N7:0"). Defaults to "S2:0".
+    pub probe_address: Option<String>,
 }
 
 impl Default for DHPlusPLCRoute {
@@ -84,6 +86,7 @@ impl Default for DHPlusPLCRoute {
             dhrio_slot: None,
             dhplus_node_octal: None,
             path: None,
+            probe_address: None,
         }
     }
 }
@@ -103,6 +106,8 @@ pub struct DHPlusDriverConfig {
     /// Driver implementation backend: "auto" (prefers libplctag if compiled in, else native PCCC),
     /// "libplctag", or "native".
     pub backend: String,
+    /// Optional default read-only probe address for routes that do not set `probe_address` (fallback: "S2:0").
+    pub probe_address: Option<String>,
 }
 
 impl Default for DHPlusDriverConfig {
@@ -119,6 +124,7 @@ impl Default for DHPlusDriverConfig {
             init_tags: false,
             timeout: 5.0,
             backend: "auto".to_string(),
+            probe_address: None,
         }
     }
 }
@@ -277,6 +283,11 @@ impl RuntimeConfig {
                 if let Some(b) = dh.get_str("backend") {
                     cfg.driver.pycomm3_dhplus.backend = b.trim().to_lowercase();
                 }
+                if let Some(pa) = dh.get_str("probe_address") {
+                    if !pa.trim().is_empty() {
+                        cfg.driver.pycomm3_dhplus.probe_address = Some(pa.trim().to_uppercase());
+                    }
+                }
                 if let Some(plcs_obj) = dh.get("plcs").and_then(|x| x.as_object()) {
                     let mut map = BTreeMap::new();
                     for (alias, rv) in plcs_obj {
@@ -309,6 +320,11 @@ impl RuntimeConfig {
                         if let Some(p) = rv.get_str("path") {
                             if !p.trim().is_empty() {
                                 route.path = Some(p.trim().to_string());
+                            }
+                        }
+                        if let Some(pa) = rv.get_str("probe_address") {
+                            if !pa.trim().is_empty() {
+                                route.probe_address = Some(pa.trim().to_uppercase());
                             }
                         }
                         map.insert(alias.trim().to_uppercase(), route);
@@ -354,11 +370,14 @@ impl RuntimeConfig {
             if let Some(ref p) = r.path {
                 r_obj.insert("path".to_string(), JsonValue::from(p.as_str()));
             }
+            if let Some(ref pa) = r.probe_address {
+                r_obj.insert("probe_address".to_string(), JsonValue::from(pa.as_str()));
+            }
             plcs_map.insert(alias.clone(), JsonValue::Object(r_obj));
         }
 
         let dh = &self.driver.pycomm3_dhplus;
-        let dh_obj = JsonValue::from_pairs([
+        let mut dh_pairs: Vec<(&str, JsonValue)> = vec![
             ("path", JsonValue::from(dh.path.as_str())),
             ("plc_type", JsonValue::from(dh.plc_type.as_str())),
             ("gateway_ip", JsonValue::from(dh.gateway_ip.clone())),
@@ -370,7 +389,11 @@ impl RuntimeConfig {
             ("init_tags", JsonValue::from(dh.init_tags)),
             ("timeout", JsonValue::from(dh.timeout)),
             ("backend", JsonValue::from(dh.backend.as_str())),
-        ]);
+        ];
+        if let Some(ref pa) = dh.probe_address {
+            dh_pairs.push(("probe_address", JsonValue::from(pa.as_str())));
+        }
+        let dh_obj = JsonValue::from_pairs(dh_pairs);
 
         let opc = &self.driver.opcua;
         let opc_obj = JsonValue::from_pairs([
