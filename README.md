@@ -2,25 +2,32 @@
 
 An open-source HMI runtime and configuration converter that turns legacy **PanelMate Power Pro** configurations into a transport-agnostic JSON project and runs them as a fast, accessible, shop-floor-ready HMI.
 
-- **Windows 10/11 Single-EXE Runtime (Recommended):** Self-contained native Rust executable (`PanelMateHMI.exe`) with an embedded **Configuration Wizard (`/setup`)**, statically linked **`libplctag`** (plus a pure-Rust native CIP/PCCC driver) for **ControlLogix `1756-DHRIO` → DH+ → PLC-5 / SLC 500**, native Edge WebView2 windowing (with Edge/Chrome `--app` fallback), optional Supervisor PIN, and a portable `data/` folder right beside the `.exe`.
+> **Latest Release:** [**PanelMate Open HMI v0.3**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3) — Standalone Windows x64 `PanelMateHMI.exe` (~2 MB, static `libplctag` + native Edge WebView2) and `SHA256SUMS.txt`. Browse all builds on the [**Releases page**](https://github.com/RustedKeyboard/panelmate-hmi/releases).
+
+- **Windows 10/11 Single-EXE Runtime (Recommended):** Self-contained native Rust executable (`PanelMateHMI.exe`) with an embedded **Configuration Wizard (`/setup`)**, statically linked **`libplctag`** (plus a pure-Rust native CIP/PCCC fallback) for **ControlLogix `1756-DHRIO` → DH+ → PLC-5 / SLC 500**, native Edge WebView2 windowing (with Edge/Chrome `--app` fallback), optional Supervisor PIN, and a portable `data/` folder right beside the `.exe`.
 - **Python Reference Runtime & Converter:** FastAPI + WebSocket backend with `pycomm3` multi-PLC `1756-DHRIO` routing, OPC-UA (`asyncua`), Linux kiosk deployment (`Cage` + `Chromium`), and build-time CLI conversion.
 
-Both runtimes share the **same embedded vanilla HTML5/CSS3/SVG/ES6 HMI frontend** (`runtime/static/`), supporting both **640×464 Pixel-Exact Classic Mode** (with original PanelMate navigation and right-side Control Softkeys) and **Accessible High-Contrast Mode**.
+Both runtimes share the **same zero-build vanilla HTML5/CSS3/SVG/ES6 HMI frontend** (`runtime/static/`), supporting both **640×464 Pixel-Exact Classic Mode** (original PanelMate navigation and right-side Control Softkeys) and **Accessible High-Contrast Mode**.
 
 ---
 
 ## Quick Start — Windows Single-EXE (`PanelMateHMI.exe`)
 
-1. Download **`PanelMateHMI.exe`** (and optional `SHA256SUMS.txt`) from the latest [**GitHub Release**](https://github.com/RustedKeyboard/panelmate-hmi/releases), or build locally on Windows 10/11 using `packaging\build_windows.bat`.
-2. Place `PanelMateHMI.exe` in any writable folder (e.g., `C:\PanelMateHMI\`) and **double-click** it.
-3. On first run, the native desktop window opens directly to the **Configuration Wizard (`/setup`)**:
-   - **Step 1 — Import & Convert:** Drop a PanelMate Power Pro **Configuration Report (`.txt`)** (e.g., `DEMO.PPS` printed via Generic / Text Only) or an existing `project.json`. The converter automatically extracts pages, templates, static graphics, Message Library styles, and pre-fills the PLC Route Table from the report header while keeping `project.json` transport-agnostic.
+1. Download **`PanelMateHMI.exe`** and **`SHA256SUMS.txt`** from [**Release v0.3**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3) (or build locally on Windows 10/11 with `packaging\build_windows.bat`).
+2. *(Optional)* Verify the download checksum in PowerShell or Command Prompt:
+   ```bat
+   certutil -hashfile PanelMateHMI.exe SHA256
+   type SHA256SUMS.txt
+   ```
+3. Place `PanelMateHMI.exe` in any writable folder (for example, `C:\PanelMateHMI\`) and **double-click** it.
+4. On first run, the native desktop window opens directly to the **Configuration Wizard (`/setup`)**:
+   - **Step 1 — Import & Convert:** Drop a PanelMate Power Pro **Configuration Report (`.txt`)** (e.g., `DEMO.PPS` printed via Generic / Text Only) or an existing `project.json`. The converter extracts pages, templates, static graphics, Message Library styles, and pre-fills the PLC Route Table from the report header while keeping `project.json` transport-agnostic.
    - **Step 2 — Communication & Safety Settings:**
      - **Read-Only Shadow Mode** defaults to **ON** so you can safely test in parallel alongside an existing PanelMate with zero PLC writes.
-     - Choose **`1756-DHRIO Bridge`** (enter gateway IP such as `192.168.1.10`, chassis slot, channel `A`/`B`, octal DH+ nodes, and PLC aliases such as `PLC1`) or **Mock PLC Simulator**.
+     - Choose **`1756-DHRIO Bridge`** (enter gateway IP such as `192.168.1.10`, chassis slot, channel `A`/`B`, octal DH+ nodes, and PLC aliases such as `PLC1` / `PLC2`) or **Mock PLC Simulator**.
      - Optionally set a **Supervisor PIN** to lock `/setup` on the shop floor, and toggle fullscreen **Kiosk Mode**.
    - **Step 3 — Test & Launch:** Click **Test Connections** to verify each PLC link in read-only mode, then click **Save & Launch HMI**.
-4. Your configuration (`config.json`), converted `project.json`, and audit logs are stored in a portable **`data/`** folder next to `PanelMateHMI.exe` (automatically falling back to `%LOCALAPPDATA%\PanelMateHMI\` if the executable folder is read-only).
+5. Your configuration (`config.json`), converted `project.json`, and audit logs (`hmi_logs.jsonl`) are stored in a portable **`data/`** folder next to `PanelMateHMI.exe` (ideal for copying a configured station folder onto a USB drive). If the executable folder is read-only (e.g., `C:\Program Files\`), it automatically falls back to `%LOCALAPPDATA%\PanelMateHMI\`.
 
 ### `PanelMateHMI.exe` CLI Flags
 
@@ -39,13 +46,165 @@ PanelMateHMI [OPTIONS]
   -h, --help                   Show help message
 ```
 
-### Building `PanelMateHMI.exe` Locally on Windows
+### Environment Variables
+
+| Variable | Runtime(s) | Purpose |
+| :--- | :--- | :--- |
+| `HMI_DATA_DIR` | Rust | Override the portable `data/` directory path. |
+| `HMI_CONFIG` | Rust & Python | Path to a custom `config.json` file. |
+| `HMI_DRIVER` | Rust & Python | Override `driver.type` (`mock`, `pycomm3_dhplus`, or `opcua` in Python). |
+| `HMI_PROJECT` | Rust & Python | Override `project_file` path. |
+| `HMI_DB` | Rust & Python | Override audit log file path (`hmi_logs.jsonl` in Rust; SQLite file in Python). |
+| `HMI_READ_ONLY` | Rust & Python | Force Read-Only Shadow Mode (`1`, `true`, `yes`, or `on`). |
+
+---
+
+## Exporting a PanelMate Power Pro Configuration Report (`.txt`)
+
+On an offline Windows XP engineering PC running the PanelMate Power Pro Configuration Editor:
+
+1. **Install a plain-text printer driver:**
+   - Open **Control Panel → Printers and Faxes → Add a Printer**.
+   - Choose **Local printer** (uncheck Plug and Play auto-detect).
+   - Select port **`FILE: (Print to File)`**.
+   - Pick Manufacturer **`Generic`** and Printer **`Generic / Text Only`**.
+   - Do **not** use *Microsoft XPS Document Writer* — XPS wraps text in XML/vector layout and strips the exact column formatting needed for reliable conversion.
+2. **Print the report from PanelMate Power Pro Configuration Editor:**
+   - Open your station configuration (e.g., `DEMO.PPS`).
+   - Select **File → Print** and choose **Generic / Text Only**.
+   - Print **Configuration Details** (required) to a `.txt` file (for example, `C:\exports\DEMO_report.txt`).
+   - *(Optional)* Print **PLC Cross Reference** to a separate `.txt` file if you want to cross-check extracted tag addresses against the original project.
+3. **Why `.txt` reports instead of `.pps` / Paradox `.DB` / `.MB` files?**
+   - `.pps` archives and the unpacked Paradox `.DB`/`.MB` tables store templates and graphic elements inside opaque binary MFC `CArchive` blobs.
+   - The **Configuration Details** plain-text printout contains 100% of page definitions, coordinates, z-order, templates, control definitions, bargraph calibrations, Message Library entries, static graphics, and the `PLC Name and Port Table` header needed to auto-fill `/setup`.
+
+---
+
+## Parallel Shop-Floor Testing (Read-Only Shadow Mode + `1756-DHRIO`)
+
+You can test **PanelMate Open HMI** side-by-side with an active legacy PanelMate without removing the original unit:
+
+1. **Keep Read-Only Shadow Mode ON** (`"read_only": true` in `config.json`, checked in `/setup`, or `--read-only`). Writes are blocked at **both** the server and driver layers while screen navigation and live tag updates remain fully functional. An amber **`READ-ONLY SHADOW`** pill stays visible in the top bar.
+2. **Route through a ControlLogix `1756-DHRIO` bridge:** Connect the HMI PC over plant Ethernet to the `1756-ENBT` / `1756-EN2T` gateway IP; the bridge forwards CIP requests across the backplane (`bp/<slot>`) and out `1756-DHRIO` Channel A (`dhrio-a`) or Channel B (`dhrio-b`) to each PLC-5 or SLC 500 on DH+.
+3. **Use a conservative poll interval:** Set `polling.interval_ms` to **`500` ms or higher** on shared DH+ networks so the shadow HMI does not congest the DH+ token rotation or slow down the original PanelMate.
+4. **Verify before cutover:** Confirm live values, message text, dual readouts, bargraphs, and page navigation match the original PanelMate across critical screens before ever disabling Read-Only Shadow Mode.
+
+### Sample `config.json` (Multi-PLC `1756-DHRIO`)
+
+```json
+{
+  "project_file": "project.json",
+  "database_path": "hmi_logs.jsonl",
+  "read_only": true,
+  "setup_pin": "",
+  "kiosk_fullscreen": false,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8000
+  },
+  "polling": {
+    "interval_ms": 500,
+    "reconnect_delay_ms": 2000
+  },
+  "watchdog": {
+    "momentary_timeout_ms": 400,
+    "check_interval_ms": 50
+  },
+  "driver": {
+    "type": "pycomm3_dhplus",
+    "mock": {
+      "simulate_process": true
+    },
+    "pycomm3_dhplus": {
+      "path": "192.168.1.10/bp/3/dhrio-a/2",
+      "plc_type": "plc5",
+      "gateway_ip": "192.168.1.10",
+      "dhrio_slot": 3,
+      "dhrio_channel": "a",
+      "dhplus_nodes_octal": true,
+      "default_plc": "PLC1",
+      "plcs": {
+        "PLC1": { "plc_type": "plc5", "dhplus_node": "2" },
+        "PLC2": { "plc_type": "slc500", "dhplus_node": "21" }
+      },
+      "init_tags": false,
+      "timeout": 5.0,
+      "backend": "auto"
+    },
+    "opcua": {
+      "endpoint": "opc.tcp://192.168.1.20:4840",
+      "namespace_index": 2,
+      "topic_prefix": "[TopicName]",
+      "timeout": 5.0
+    }
+  }
+}
+```
+
+> **Note:** On the Rust binary, `backend: "auto"` uses statically linked **`libplctag`** when compiled in (default in Windows releases) and falls back to the pure-Rust native CIP/PCCC driver otherwise. Set `"backend": "native"` to force pure-Rust PCCC explicitly. For Python (`runtime/app.py`), use `"database_path": "hmi_logs.sqlite3"`.
+
+---
+
+## Operator UI, Controls & Keyboard Shortcuts
+
+- **640×464 Classic Pixel Mode:** Faithfully reproduces PanelMate Power Pro screens using original on-screen navigation buttons, a `PREV PAGE` history stack, `OFFLINE` diagnostics access, right-side **5-slot Control Softkeys** (`Control Definitions`), calibrated vertical/horizontal **Bargraphs**, **Message Library** status displays, and a **numeric keypad modal** (with quick bump buttons) for editable readouts (`Target Word Address`).
+- **Accessible High-Contrast Mode:** Switch instantly to a WCAG-friendly high-contrast palette with explicit status cues, scalable fonts (`90%`–`145%`), and ARIA live regions.
+- **Setup / Comms Access:** Open `/setup` directly from the top toolbar button or from the disconnect overlay (protected by your optional Supervisor PIN).
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt + A` | Toggle Classic / Accessible High-Contrast Mode |
+| `Alt + L` | Open / close **Logs & Diag** drawer (Alarms, Operator Log, Comms Faults, Mock PLC) |
+| `Alt + 1..9` | Jump to pages 1–9 (in grid mode or direct navigation) |
+| `Space` / `Enter` | Hold focused `MOMENTARY` pushbutton (auto-releases on blur/disconnect) |
+| `Esc` | Close diagnostics drawer or parameter keypad modal |
+
+---
+
+## PLC Drivers & Communications
+
+Communication settings live exclusively in **`config.json`** — never inside `project.json`.
+
+| Driver | `driver.type` | Runtime(s) | Use Case |
+| :--- | :--- | :--- | :--- |
+| **ControlLogix `1756-DHRIO` Bridge** | `"pycomm3_dhplus"` | Rust (`libplctag` static or native CIP/PCCC) & Python (`pycomm3`) | Multi-PLC DH+ routing through a `1756-ENBT`/`EN2T` + `1756-DHRIO` bridge (e.g., `192.168.1.10/bp/3/dhrio-a/2`). Supports octal or decimal DH+ nodes, logical PLC aliases (e.g., `PLC1.N7:10`, `PLC2.B3:0/1`), **PLC-5 files `0..999`**, and **SLC 500 / 5/04**. |
+| **Mock PLC Simulator** | `"mock"` | Rust & Python | Local development, offline demos, and UI/alarm/watchdog testing without hardware. |
+| **OPC-UA** | `"opcua"` | Python (`asyncua`) | Ethernet / FactoryTalk Linx Gateway migration with configurable `topic_prefix`. |
+
+---
+
+## Building Locally & Cutting Releases
+
+### Windows Single-EXE (`packaging\build_windows.bat`)
+
+Prerequisites on Windows 10/11 (64-bit):
+- **Rust MSVC toolchain** (`https://rustup.rs`, `x86_64-pc-windows-msvc`)
+- *(Optional, for static `libplctag`)* **CMake** + **LLVM/Clang** (`LIBCLANG_PATH=C:\Program Files\LLVM\bin`)
 
 ```bat
 packaging\build_windows.bat
 ```
 
-With **CMake** installed, the script builds `dist\PanelMateHMI.exe` with statically linked **`libplctag`** (`PLCTAG_STATIC=1`) and native **Edge WebView2**. Without CMake, it falls back cleanly to the zero-C-dependency pure-Rust CIP/PCCC `1756-DHRIO` driver.
+When CMake is available, the script builds `dist\PanelMateHMI.exe` with statically linked **`libplctag`** (`PLCTAG_STATIC=1`) and native **Edge WebView2**. Without CMake, it automatically falls back to the zero-C-dependency pure-Rust CIP/PCCC `1756-DHRIO` driver + Edge WebView2.
+
+### Linux Release Binary
+
+```bash
+cargo build --release
+# Output: target/release/PanelMateHMI
+```
+
+### Automated GitHub Releases
+
+The workflow in `.github/workflows/build-windows-exe.yml` runs Rust + Python tests on Ubuntu, tests and builds `PanelMateHMI.exe` (with static `libplctag` + native Edge WebView2) on Windows x64, generates `SHA256SUMS.txt`, and automatically publishes a **GitHub Release** whenever a `v*` tag is pushed:
+
+1. Bump the 3-part SemVer version in `Cargo.toml`, `packaging/windows-release/Cargo.toml`, and `runtime/app.py`.
+2. Merge your changes into `main`.
+3. Create and push an annotated tag:
+   ```bash
+   git tag -a v0.4 origin/main -m "PanelMate Open HMI v0.4"
+   git push origin v0.4
+   ```
 
 ---
 
@@ -95,22 +254,7 @@ panelmate-hmi/
 
 ---
 
-## PLC Drivers & Communications
-
-Communication settings live exclusively in **`config.json`** — never inside `project.json`.
-
-| Driver | `driver.type` | Runtime(s) | Use Case |
-| :--- | :--- | :--- | :--- |
-| **ControlLogix `1756-DHRIO` Bridge** | `"pycomm3_dhplus"` | Rust (`libplctag` static or native CIP/PCCC) & Python (`pycomm3`) | Multi-PLC DH+ routing through a `1756-ENBT`/`EN2T` + `1756-DHRIO` bridge (e.g., `192.168.1.10/bp/3/dhrio-a/2`). Supports octal or decimal DH+ nodes, logical PLC aliases (e.g., `PLC1.N7:10`, `PLC2.B3:0/1`), **PLC-5 files `0..999`**, and **SLC 500 / 5/04**. |
-| **Mock PLC Simulator** | `"mock"` | Rust & Python | Local development, offline demos, and UI/alarm/watchdog testing without hardware. |
-| **OPC-UA** | `"opcua"` | Python (`asyncua`) | Ethernet / FactoryTalk Linx Gateway migration with configurable `topic_prefix`. |
-
-### Read-Only Shadow Mode
-Enable `"read_only": true` in `config.json` (or check **Read-Only Shadow Mode** in `/setup`, or pass `--read-only` / `HMI_READ_ONLY=true`) to display an amber **`READ-ONLY SHADOW`** badge in the HMI header and block 100% of PLC write attempts at **both** the server and driver layers while keeping screen navigation and live monitoring active.
-
----
-
-## Python Quick Start (Local Mock Mode & CLI)
+## Python Reference Runtime & CLI
 
 ```bash
 python3 -m venv .venv
@@ -130,7 +274,7 @@ Open `http://localhost:8000` in Chromium/Chrome/Firefox. Open **Logs & Diag** (`
 .venv/bin/python -m converter validate sample_project.json
 
 # Rust standalone binary converter
-PanelMateHMI --convert path\to\DEMO_REPORT.txt path\to\project.json
+PanelMateHMI --convert path\to\DEMO_report.txt path\to\project.json
 ```
 
 ---
@@ -138,11 +282,11 @@ PanelMateHMI --convert path\to\DEMO_REPORT.txt path\to\project.json
 ## Safety & Industrial Design Highlights
 
 - **Transport-Agnostic `project.json`:** Rejects IP addresses, `/bp/` CIP paths, `opc.tcp://`, and bracketed OPC topic prefixes inside project files.
+- **Read-Only Shadow Mode:** Blocks 100% of write attempts at both the server and driver layers while keeping live reads and screen navigation active.
 - **Demand-Based Polling:** Polls only tags referenced by currently viewed page(s) plus global alarm trigger tags, deduplicating reads across multiple connected WebSocket clients.
 - **Safe Expression Evaluator:** Strictly parses PanelMate expressions without `eval()` (recursive-descent in Rust; whitelisted AST in Python), supporting `BIT`, `BITS`, `ABS`, `MIN`, `MAX`, `ROUND`, `AND`/`OR`/`NOT`, comparisons, math, shorthand `B3/7`, and `PLC.ADDR` aliases.
 - **Momentary Pushbutton Watchdog:** Sends 150 ms heartbeats while a `MOMENTARY` button is held; automatically writes `0` on missed heartbeat (`>400 ms`), WebSocket drop, or window/server shutdown.
 - **Unmistakable Comms Loss Overlay:** Locks out operator controls behind a full-screen **"PLC / SERVER DISCONNECTED"** overlay on any transport or PLC read failure.
-- **Classic & Accessible Modes:** Instant toggle (`Alt+A`) between faithful **640×464 PanelMate Classic Mode** (including original screen navigation, `PREV PAGE` history, and right-side Control Softkeys) and **Accessible High-Contrast Mode** (scalable fonts `90%`–`145%`, keyboard shortcuts, ARIA live regions).
 - **Local Audit Logging:** Records alarm transitions/acknowledgements, PLC comms faults, and operator write actions (`hmi_logs.jsonl` in Rust; SQLite WAL `hmi_logs.sqlite3` in Python).
 
 ---
@@ -176,3 +320,13 @@ cargo test
 # Python test suite
 .venv/bin/pytest -v
 ```
+
+---
+
+## Troubleshooting
+
+- **Windows SmartScreen / Defender warning on first launch:** Release binaries are currently unsigned. Verify `SHA256SUMS.txt`, then click **More info → Run anyway** (or sign `PanelMateHMI.exe` internally with your organization's code-signing certificate).
+- **WebView2 Runtime not installed (older Windows 10 builds):** `PanelMateHMI.exe` automatically falls back to launching Microsoft Edge or Google Chrome in `--app` window mode so it still runs without installing anything extra.
+- **DH+ node connection fails on `1756-DHRIO`:** Check whether the processor's rotary-switch node address is **octal (`0..77`)** or decimal (`0..63`) and match `dhplus_nodes_octal` in `/setup` (PanelMate and PLC-5 rotary switches use octal by default). Also double-check the `1756-DHRIO` chassis slot number and Channel A vs. Channel B.
+- **Forgot the Supervisor PIN:** Stop `PanelMateHMI.exe`, open `data/config.json` (or `%LOCALAPPDATA%\PanelMateHMI\config.json`) in a text editor, set `"setup_pin": ""`, save, and relaunch.
+- **Windows XP / older OS:** `PanelMateHMI.exe` targets **Windows 10 / 11 (64-bit)**. Use the XP machine only to print the `.txt` report, then run `PanelMateHMI.exe` on a modern Windows PC or panel PC.
