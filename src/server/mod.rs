@@ -825,7 +825,8 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
         rt.poller.unregister_client(&client_id);
         return;
     }
-    rt.poller.poll_once();
+    rt.poller.send_page_snapshot(&client_id, &current_page);
+    rt.poller.trigger_poll();
 
     loop {
         match read_ws_message(&mut read_stream) {
@@ -845,7 +846,8 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
                     "subscribe_page" => {
                         let req_page = msg.get_str("page_id").unwrap_or("");
                         current_page = rt.poller.set_client_page(&client_id, req_page);
-                        rt.poller.poll_once();
+                        rt.poller.send_page_snapshot(&client_id, &current_page);
+                        rt.poller.trigger_poll();
                     }
                     "action" => {
                         handle_discrete_action(&rt, &writer, &client_id, &mut current_page, &msg);
@@ -892,7 +894,7 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
                                 ("ok", JsonValue::Bool(ok)),
                             ]);
                             let _ = writer.send_text(&ack.to_json_string());
-                            rt.poller.poll_once();
+                            rt.poller.trigger_poll();
                         }
                     }
                     "momentary_heartbeat" => {
@@ -912,7 +914,7 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
                                 ("ok", JsonValue::Bool(ok)),
                             ]);
                             let _ = writer.send_text(&ack.to_json_string());
-                            rt.poller.poll_once();
+                            rt.poller.trigger_poll();
                         }
                     }
                     "ack_alarm" => {
@@ -923,7 +925,8 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
                             ("acknowledged", JsonValue::Int(count as i64)),
                         ]);
                         let _ = writer.send_text(&ack.to_json_string());
-                        rt.poller.poll_once();
+                        rt.poller.send_page_snapshot(&client_id, &current_page);
+                        rt.poller.trigger_poll();
                     }
                     "get_logs" => {
                         let limit = msg.get_i64("limit").unwrap_or(30).clamp(1, 200) as usize;
@@ -951,7 +954,7 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
                                 ok,
                                 "simulator",
                             );
-                            rt.poller.poll_once();
+                            rt.poller.trigger_poll();
                         }
                     }
                     "mock_fault" => {
@@ -959,7 +962,7 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
                             let disc = msg.get_bool("disconnected").unwrap_or(false);
                             let reason = msg.get_str("reason").unwrap_or("Simulated PLC link loss");
                             let _ = rt.driver.set_fault_mode(disc, reason);
-                            rt.poller.poll_once();
+                            rt.poller.trigger_poll();
                         }
                     }
                     "ping" => {
@@ -1055,10 +1058,11 @@ fn handle_discrete_action(
             *current_page = new_page.clone();
             let nav = JsonValue::from_pairs([
                 ("type", JsonValue::from("navigate")),
-                ("page_id", JsonValue::String(new_page)),
+                ("page_id", JsonValue::String(new_page.clone())),
             ]);
             let _ = writer.send_text(&nav.to_json_string());
-            rt.poller.poll_once();
+            rt.poller.send_page_snapshot(client_id, &new_page);
+            rt.poller.trigger_poll();
         }
         return;
     }
@@ -1111,11 +1115,14 @@ fn handle_discrete_action(
             .unwrap_or(JsonValue::Int(0)),
         "TOGGLE" => {
             let cur = rt
-                .driver
-                .read(&[addr.clone()])
-                .ok()
-                .and_then(|m| m.get(&addr).cloned())
-                .or_else(|| rt.poller.latest_value(&addr))
+                .poller
+                .latest_value(&addr)
+                .or_else(|| {
+                    rt.driver
+                        .read(&[addr.clone()])
+                        .ok()
+                        .and_then(|m| m.get(&addr).cloned())
+                })
                 .unwrap_or(JsonValue::Int(0));
             JsonValue::Int(if cur.is_truthy() { 0 } else { 1 })
         }
@@ -1163,5 +1170,5 @@ fn handle_discrete_action(
         ),
     ]);
     let _ = writer.send_text(&ack.to_json_string());
-    rt.poller.poll_once();
+    rt.poller.trigger_poll();
 }

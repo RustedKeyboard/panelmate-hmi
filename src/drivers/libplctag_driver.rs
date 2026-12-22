@@ -108,6 +108,41 @@ pub fn elem_size_for_address(parsed: &ParsedPlcAddress) -> u8 {
     }
 }
 
+/// Coalesce plain 16-bit word bit addresses (`B`, `N`, `S`, `I`, `O` with `sub_element.is_none()`)
+/// down to their underlying 16-bit word address so multiple bits in the same word share a single
+/// `RawTag` handle and a single DH+ PCCC read.
+///
+/// Timer/counter sub-elements (`T4:0.DN`, `C5:0.ACC`) and non-bit addresses (`F8:4`, `N7:10`)
+/// are returned unchanged with `bit_offset = None`.
+#[allow(dead_code)]
+pub fn coalesce_read_address(parsed: &ParsedPlcAddress) -> (ParsedPlcAddress, Option<u8>) {
+    if let Some(bit) = parsed.bit {
+        if parsed.sub_element.is_none()
+            && matches!(parsed.file_type, 'B' | 'N' | 'S' | 'I' | 'O')
+        {
+            if let Some((word_norm, _)) = parsed.normalized.split_once('/') {
+                let word_parsed = ParsedPlcAddress {
+                    file_type: parsed.file_type,
+                    file_number: parsed.file_number,
+                    element: parsed.element,
+                    sub_element: None,
+                    bit: None,
+                    normalized: word_norm.to_string(),
+                };
+                return (word_parsed, Some(bit));
+            }
+        }
+    }
+    (parsed.clone(), None)
+}
+
+/// Extract a single bit (`0..=15`) from a 16-bit signed word read from the PLC.
+#[allow(dead_code)]
+pub fn extract_bit_from_word(word_i16: i16, bit: u8) -> JsonValue {
+    let w = word_i16 as u16;
+    JsonValue::Int(((w >> bit) & 1) as i64)
+}
+
 /// Resolve the effective read-only probe address for a route (per-route `probe_address` or `"S2:0"`).
 #[allow(dead_code)]
 pub fn resolve_probe_address(route: &ResolvedDhrioRoute) -> String {
@@ -517,15 +552,18 @@ impl PlcDriver for LibPlcTagDhrioDriver {
         let mut out = BTreeMap::new();
         let mut transport_errors: Vec<(String, String)> = Vec::new();
 
-        struct ReadPlan<'a> {
-            key: String,
+        struct ReadGroup<'a> {
+            cache_key: String,
             alias: String,
             route: &'a ResolvedDhrioRoute,
-            parsed: ParsedPlcAddress,
+            word_parsed: ParsedPlcAddress,
             tag_str: String,
+            targets: Vec<(String, Option<u8>)>,
         }
 
-        let mut plans: Vec<ReadPlan<'_>> = Vec::with_capacity(addresses.len());
+        let mut groups: Vec<ReadGroup<'_>> = Vec::with_capacity(addresses.len());
+        let mut group_index: HashMap<String, usize> = HashMap::new();
+
         for raw_addr in addresses {
             let key = raw_addr.trim().to_uppercase();
             if st.bad_tags.is_quarantined(&key, now) {
@@ -549,49 +587,65 @@ impl PlcDriver for LibPlcTagDhrioDriver {
                     continue;
                 }
             };
-            let tag_str = Self::build_tag_string(route, &parsed);
-            plans.push(ReadPlan {
-                key,
-                alias,
-                route,
-                parsed,
-                tag_str,
-            });
+            let (word_parsed, bit_opt) = coalesce_read_address(&parsed);
+            let cache_key = format!("{}::{}", alias, word_parsed.normalized);
+            if st.bad_tags.is_quarantined(&cache_key, now) {
+                continue;
+            }
+
+            if let Some(&idx) = group_index.get(&cache_key) {
+                groups[idx].targets.push((key, bit_opt));
+            } else {
+                let tag_str = Self::build_tag_string(route, &word_parsed);
+                let idx = groups.len();
+                group_index.insert(cache_key.clone(), idx);
+                groups.push(ReadGroup {
+                    cache_key,
+                    alias,
+                    route,
+                    word_parsed,
+                    tag_str,
+                    targets: vec![(key, bit_opt)],
+                });
+            }
         }
 
-        if plans.is_empty() {
+        if groups.is_empty() {
             return Ok(out);
         }
 
-        // Phase 1: Async batch creation for all uncached/stale tags so libplctag pipelines
-        // across all 5 DH+ PLCs instead of blocking serially per tag.
+        let wait_budget_ms = self.timeout_ms.clamp(3000, 6000) as u64;
+
+        // Phase 1: Async batch creation for all uncached/stale word tags so libplctag pipelines
+        // across all DH+ PLCs instead of blocking serially per tag.
         let mut pending_create: Vec<(usize, RawTag)> = Vec::new();
         let mut ready_indices: Vec<usize> = Vec::new();
 
-        for (i, plan) in plans.iter().enumerate() {
+        for (i, group) in groups.iter().enumerate() {
             if st
                 .tags
-                .get_valid_or_evict(&plan.key, plan.route, &plan.tag_str)
+                .get_valid_or_evict(&group.cache_key, group.route, &group.tag_str)
                 .is_some()
             {
                 ready_indices.push(i);
             } else {
-                match RawTag::new(plan.tag_str.clone(), 0) {
+                match RawTag::new(group.tag_str.clone(), 0) {
                     Ok(tag) => pending_create.push((i, tag)),
                     Err(err) => {
                         let decoded = err.decode();
                         let msg = Self::format_route_failure(
-                            &format!("create '{}'", plan.key),
-                            &plan.alias,
-                            plan.route,
-                            &plan.tag_str,
+                            &format!("create '{}'", group.cache_key),
+                            &group.alias,
+                            group.route,
+                            &group.tag_str,
                             &format!("{:?}", err),
                         );
                         eprintln!("[WARN] {}", msg);
                         if is_tag_address_error(&decoded) {
-                            st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                            st.bad_tags
+                                .mark(group.cache_key.clone(), msg, now, quarantine_ttl);
                         } else {
-                            transport_errors.push((plan.alias.clone(), msg));
+                            transport_errors.push((group.alias.clone(), msg));
                         }
                     }
                 }
@@ -599,9 +653,7 @@ impl PlcDriver for LibPlcTagDhrioDriver {
         }
 
         if !pending_create.is_empty() {
-            let create_budget_ms = (self.timeout_ms.max(4000)
-                + ((pending_create.len() as u32) * 80).min(8000)) as u64;
-            let deadline = Instant::now() + Duration::from_millis(create_budget_ms);
+            let deadline = Instant::now() + Duration::from_millis(wait_budget_ms);
             let mut still_creating = pending_create;
 
             loop {
@@ -611,26 +663,31 @@ impl PlcDriver for LibPlcTagDhrioDriver {
                     if status.is_pending() {
                         next_pending.push((i, tag));
                     } else if status.is_ok() {
-                        let plan = &plans[i];
-                        st.tags
-                            .insert(plan.key.clone(), plan.route, plan.tag_str.clone(), tag);
+                        let group = &groups[i];
+                        st.tags.insert(
+                            group.cache_key.clone(),
+                            group.route,
+                            group.tag_str.clone(),
+                            tag,
+                        );
                         ready_indices.push(i);
                     } else {
-                        let plan = &plans[i];
+                        let group = &groups[i];
                         let decoded = status.decode();
                         let msg = Self::format_route_failure(
-                            &format!("create '{}'", plan.key),
-                            &plan.alias,
-                            plan.route,
-                            &plan.tag_str,
+                            &format!("create '{}'", group.cache_key),
+                            &group.alias,
+                            group.route,
+                            &group.tag_str,
                             &format!("status {:?}", status),
                         );
                         eprintln!("[WARN] {}", msg);
                         if is_tag_address_error(&decoded) {
                             // PLC actively replied rejecting this tag address; route is still online.
-                            st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                            st.bad_tags
+                                .mark(group.cache_key.clone(), msg, now, quarantine_ttl);
                         } else {
-                            transport_errors.push((plan.alias.clone(), msg));
+                            transport_errors.push((group.alias.clone(), msg));
                         }
                     }
                 }
@@ -642,64 +699,64 @@ impl PlcDriver for LibPlcTagDhrioDriver {
             }
 
             for (i, _timed_out_tag) in still_creating {
-                let plan = &plans[i];
+                let group = &groups[i];
                 let msg = Self::format_route_failure(
-                    &format!("create '{}'", plan.key),
-                    &plan.alias,
-                    plan.route,
-                    &plan.tag_str,
+                    &format!("create '{}'", group.cache_key),
+                    &group.alias,
+                    group.route,
+                    &group.tag_str,
                     "STATUS -32: PLCTAG_ERR_TIMEOUT",
                 );
                 eprintln!("[WARN] {}", msg);
-                transport_errors.push((plan.alias.clone(), msg));
+                transport_errors.push((group.alias.clone(), msg));
             }
         }
 
-        // Phase 2: Async pipelined batch read across all ready tags.
+        // Phase 2: Async pipelined batch read across all ready coalesced word tags.
         let mut in_flight: Vec<usize> = Vec::with_capacity(ready_indices.len());
         for i in ready_indices {
-            let plan = &plans[i];
+            let group = &groups[i];
             if let Some(tag) = st
                 .tags
-                .get_valid_or_evict(&plan.key, plan.route, &plan.tag_str)
+                .get_valid_or_evict(&group.cache_key, group.route, &group.tag_str)
             {
                 let start_status = tag.read(0);
                 if start_status.is_ok() || start_status.is_pending() {
                     in_flight.push(i);
                 } else {
                     let decoded = start_status.decode();
-                    st.tags.remove(&plan.key);
+                    st.tags.remove(&group.cache_key);
                     let msg = Self::format_route_failure(
-                        &format!("read '{}'", plan.key),
-                        &plan.alias,
-                        plan.route,
-                        &plan.tag_str,
+                        &format!("read '{}'", group.cache_key),
+                        &group.alias,
+                        group.route,
+                        &group.tag_str,
                         &format!("status {:?}", start_status),
                     );
                     eprintln!("[WARN] {}", msg);
                     if is_tag_address_error(&decoded) {
-                        st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                        st.bad_tags
+                            .mark(group.cache_key.clone(), msg, now, quarantine_ttl);
                     } else {
-                        transport_errors.push((plan.alias.clone(), msg));
+                        transport_errors.push((group.alias.clone(), msg));
                     }
                 }
             }
         }
 
         if !in_flight.is_empty() {
-            let read_budget_ms = (self.timeout_ms.max(4000)
-                + ((in_flight.len() as u32) * 80).min(8000)) as u64;
-            let deadline = Instant::now() + Duration::from_millis(read_budget_ms);
+            let deadline = Instant::now() + Duration::from_millis(wait_budget_ms);
 
             loop {
                 let mut next_flight = Vec::new();
                 for i in in_flight {
-                    let plan = &plans[i];
+                    let group = &groups[i];
                     let poll_res = {
-                        let tag = match st
-                            .tags
-                            .get_valid_or_evict(&plan.key, plan.route, &plan.tag_str)
-                        {
+                        let tag = match st.tags.get_valid_or_evict(
+                            &group.cache_key,
+                            group.route,
+                            &group.tag_str,
+                        ) {
                             Some(t) => t,
                             None => continue,
                         };
@@ -707,7 +764,7 @@ impl PlcDriver for LibPlcTagDhrioDriver {
                         if status.is_pending() {
                             None
                         } else if status.is_ok() {
-                            Some(Ok(Self::decode_tag_value(tag, &plan.parsed)))
+                            Some(Ok(Self::decode_tag_value(tag, &group.word_parsed)))
                         } else {
                             Some(Err((status.decode(), format!("status {:?}", status))))
                         }
@@ -717,48 +774,59 @@ impl PlcDriver for LibPlcTagDhrioDriver {
                         None => next_flight.push(i),
                         Some(Ok(Ok(val))) => {
                             st.route_status.insert(
-                                plan.alias.clone(),
+                                group.alias.clone(),
                                 RouteRuntimeStatus {
                                     connected: true,
                                     last_error: None,
                                 },
                             );
-                            out.insert(plan.key.clone(), val);
+                            for (orig_key, bit_opt) in &group.targets {
+                                let target_val = match bit_opt {
+                                    Some(bit) => {
+                                        let word_i16 = val.as_i64().unwrap_or(0) as i16;
+                                        extract_bit_from_word(word_i16, *bit)
+                                    }
+                                    None => val.clone(),
+                                };
+                                out.insert(orig_key.clone(), target_val);
+                            }
                         }
                         Some(Ok(Err(decode_err))) => {
-                            st.tags.remove(&plan.key);
+                            st.tags.remove(&group.cache_key);
                             let msg = Self::format_route_failure(
-                                &format!("decode '{}'", plan.key),
-                                &plan.alias,
-                                plan.route,
-                                &plan.tag_str,
+                                &format!("decode '{}'", group.cache_key),
+                                &group.alias,
+                                group.route,
+                                &group.tag_str,
                                 &decode_err,
                             );
                             eprintln!("[WARN] {}", msg);
-                            st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                            st.bad_tags
+                                .mark(group.cache_key.clone(), msg, now, quarantine_ttl);
                         }
                         Some(Err((decoded, reason))) => {
-                            st.tags.remove(&plan.key);
+                            st.tags.remove(&group.cache_key);
                             let msg = Self::format_route_failure(
-                                &format!("read '{}'", plan.key),
-                                &plan.alias,
-                                plan.route,
-                                &plan.tag_str,
+                                &format!("read '{}'", group.cache_key),
+                                &group.alias,
+                                group.route,
+                                &group.tag_str,
                                 &reason,
                             );
                             eprintln!("[WARN] {}", msg);
                             if is_tag_address_error(&decoded) {
                                 // PLC replied rejecting this specific address; keep route online.
                                 st.route_status.insert(
-                                    plan.alias.clone(),
+                                    group.alias.clone(),
                                     RouteRuntimeStatus {
                                         connected: true,
                                         last_error: None,
                                     },
                                 );
-                                st.bad_tags.mark(plan.key.clone(), msg, now, quarantine_ttl);
+                                st.bad_tags
+                                    .mark(group.cache_key.clone(), msg, now, quarantine_ttl);
                             } else {
-                                transport_errors.push((plan.alias.clone(), msg));
+                                transport_errors.push((group.alias.clone(), msg));
                             }
                         }
                     }
@@ -772,17 +840,17 @@ impl PlcDriver for LibPlcTagDhrioDriver {
 
             // Evict only the specific tags that timed out; keep healthy cached handles intact.
             for i in in_flight {
-                let plan = &plans[i];
-                st.tags.remove(&plan.key);
+                let group = &groups[i];
+                st.tags.remove(&group.cache_key);
                 let msg = Self::format_route_failure(
-                    &format!("read '{}'", plan.key),
-                    &plan.alias,
-                    plan.route,
-                    &plan.tag_str,
+                    &format!("read '{}'", group.cache_key),
+                    &group.alias,
+                    group.route,
+                    &group.tag_str,
                     "STATUS -32: PLCTAG_ERR_TIMEOUT",
                 );
                 eprintln!("[WARN] {}", msg);
-                transport_errors.push((plan.alias.clone(), msg));
+                transport_errors.push((group.alias.clone(), msg));
             }
         }
 
@@ -1162,5 +1230,49 @@ mod tests {
 
         assert_eq!(route_t.get_bool("connected"), Some(false));
         assert_eq!(route_t.get_i64("dhplus_node_dec"), Some(19));
+    }
+
+    #[test]
+    fn coalesces_bit_tags_to_shared_word_address() {
+        let b1 = parse_plc_address("B81/1").unwrap();
+        let b7 = parse_plc_address("B81/7").unwrap();
+        let b14 = parse_plc_address("B81/14").unwrap();
+        let n_bit = parse_plc_address("N7:5/3").unwrap();
+        let o_bit = parse_plc_address("O:0/2").unwrap();
+        let f_word = parse_plc_address("F8:4").unwrap();
+        let t_dn = parse_plc_address("T4:0.DN").unwrap();
+
+        let (w1, bit1) = coalesce_read_address(&b1);
+        let (w7, bit7) = coalesce_read_address(&b7);
+        let (w14, bit14) = coalesce_read_address(&b14);
+        assert_eq!(w1.normalized, "B81:0");
+        assert_eq!(w7.normalized, "B81:0");
+        assert_eq!(w14.normalized, "B81:0");
+        assert_eq!((bit1, bit7, bit14), (Some(1), Some(7), Some(14)));
+
+        let (wn, bn) = coalesce_read_address(&n_bit);
+        assert_eq!(wn.normalized, "N7:5");
+        assert_eq!(bn, Some(3));
+
+        let (wo, bo) = coalesce_read_address(&o_bit);
+        assert_eq!(wo.normalized, "O:0");
+        assert_eq!(bo, Some(2));
+
+        let (wf, bf) = coalesce_read_address(&f_word);
+        assert_eq!(wf.normalized, "F8:4");
+        assert_eq!(bf, None);
+
+        // Timer sub-element bit stays uncoalesced so libplctag handles timer control offset
+        let (wt, bt) = coalesce_read_address(&t_dn);
+        assert_eq!(wt.normalized, "T4:0.DN");
+        assert_eq!(bt, None);
+
+        // Verify bit extraction including bit 15 (sign bit of i16)
+        let word: i16 = (0b1000_0000_1000_0010u16) as i16;
+        assert_eq!(extract_bit_from_word(word, 0), JsonValue::Int(0));
+        assert_eq!(extract_bit_from_word(word, 1), JsonValue::Int(1));
+        assert_eq!(extract_bit_from_word(word, 7), JsonValue::Int(1));
+        assert_eq!(extract_bit_from_word(word, 14), JsonValue::Int(0));
+        assert_eq!(extract_bit_from_word(word, 15), JsonValue::Int(1));
     }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -57,6 +57,9 @@ pub struct DemandPoller {
     state: Mutex<PollerState>,
     running: AtomicBool,
     worker: Mutex<Option<JoinHandle<()>>>,
+    wake_lock: Mutex<bool>,
+    wake_cond: Condvar,
+    poll_lock: Mutex<()>,
 }
 
 fn utc_now_ms() -> String {
@@ -158,7 +161,24 @@ impl DemandPoller {
             }),
             running: AtomicBool::new(false),
             worker: Mutex::new(None),
+            wake_lock: Mutex::new(false),
+            wake_cond: Condvar::new(),
+            poll_lock: Mutex::new(()),
         }
+    }
+
+    /// Wake the background demand-poller thread immediately without blocking the caller.
+    pub fn trigger_poll(&self) {
+        let mut pending = self.wake_lock.lock().unwrap();
+        *pending = true;
+        self.wake_cond.notify_all();
+    }
+
+    /// Immediately push the latest cached/evaluated snapshot for `page_id` to one client
+    /// without waiting for a new PLC poll round-trip.
+    pub fn send_page_snapshot(&self, client_id: &str, page_id: &str) {
+        let json_str = self.evaluate_page_snapshot(page_id).to_json_string();
+        self.send_to_client(client_id, &json_str);
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -173,16 +193,25 @@ impl DemandPoller {
                     let t0 = Instant::now();
                     me.poll_once();
                     let elapsed = t0.elapsed();
-                    let sleep_for = me
+                    let mut remaining = me
                         .poll_interval
                         .saturating_sub(elapsed)
                         .max(Duration::from_millis(20));
-                    // Sleep in small increments so stop() exits rapidly
-                    let mut slept = Duration::ZERO;
-                    while slept < sleep_for && me.running.load(Ordering::SeqCst) {
-                        let step = (sleep_for - slept).min(Duration::from_millis(50));
-                        thread::sleep(step);
-                        slept += step;
+                    // Wait on condvar so page switches / actions wake the poller immediately
+                    while remaining > Duration::ZERO && me.running.load(Ordering::SeqCst) {
+                        let wake = me.wake_lock.lock().unwrap();
+                        if *wake {
+                            let mut w = wake;
+                            *w = false;
+                            break;
+                        }
+                        let step = remaining.min(Duration::from_millis(50));
+                        let (mut guard, _) = me.wake_cond.wait_timeout(wake, step).unwrap();
+                        if *guard {
+                            *guard = false;
+                            break;
+                        }
+                        remaining = remaining.saturating_sub(step);
                     }
                 }
             })
@@ -192,6 +221,7 @@ impl DemandPoller {
 
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+        self.wake_cond.notify_all();
         if let Some(handle) = self.worker.lock().unwrap().take() {
             let _ = handle.join();
         }
@@ -496,6 +526,7 @@ impl DemandPoller {
     }
 
     pub fn poll_once(&self) {
+        let _poll_guard = self.poll_lock.lock().unwrap();
         // Attempt reconnect when disconnected
         if !self.driver.is_connected() {
             let should_try = {
@@ -642,5 +673,91 @@ impl DemandPoller {
                 clients.remove(&cid);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::converter::schema::{PageDef, ProjectMetadata};
+    use crate::drivers::mock::MockDriver;
+    use std::path::PathBuf;
+
+    #[test]
+    fn trigger_poll_wakes_worker_and_sends_snapshot_without_blocking() {
+        let project = Arc::new(ProjectSchema {
+            schema_version: "1.0".to_string(),
+            metadata: ProjectMetadata {
+                name: "Test".to_string(),
+                default_page_id: "page_1".to_string(),
+                ..Default::default()
+            },
+            pages: vec![PageDef {
+                id: "page_1".to_string(),
+                number: 1,
+                title: "Main".to_string(),
+                layout_mode: "pixel".to_string(),
+                canvas_width: 640,
+                canvas_height: 464,
+                grid_cols: 12,
+                grid_rows: 8,
+                background_color: "#081b4d".to_string(),
+                primitives: vec![],
+                templates: vec![],
+            }],
+            alarms: vec![],
+            messages: BTreeMap::new(),
+            message_styles: BTreeMap::new(),
+        });
+        let driver: Arc<dyn PlcDriver> = Arc::new(MockDriver::new(false, true));
+        driver.connect().unwrap();
+
+        let log_path: PathBuf = std::env::temp_dir().join(format!(
+            "pm_poller_test_{}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&log_path);
+        let logger = Arc::new(HmiLogger::new(&log_path));
+
+        // Use a long 5000ms poll interval so we prove trigger_poll() wakes the thread early
+        let poller = Arc::new(DemandPoller::new(project, driver, logger, 5000, 1000));
+        let received = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recv_cb = Arc::clone(&received);
+        poller.register_client(
+            "c1",
+            "page_1",
+            Arc::new(move |msg: &str| {
+                recv_cb.lock().unwrap().push(msg.to_string());
+                true
+            }),
+        );
+
+        // Immediate cached snapshot arrives synchronously without running a PLC read
+        poller.send_page_snapshot("c1", "page_1");
+        assert_eq!(received.lock().unwrap().len(), 1);
+
+        poller.start();
+        // Wait briefly for initial poll_once broadcast, then clear and test trigger_poll wakeup
+        thread::sleep(Duration::from_millis(80));
+        received.lock().unwrap().clear();
+
+        let t0 = Instant::now();
+        poller.trigger_poll();
+        while received.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_millis(800) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let wake_elapsed = t0.elapsed();
+        poller.stop();
+        let _ = std::fs::remove_file(&log_path);
+
+        assert!(
+            !received.lock().unwrap().is_empty(),
+            "trigger_poll() should wake poller well before 5000ms interval"
+        );
+        assert!(
+            wake_elapsed < Duration::from_millis(800),
+            "poller wakeup took too long: {:?}",
+            wake_elapsed
+        );
     }
 }

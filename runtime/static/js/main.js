@@ -349,7 +349,7 @@ const renderer = new PageRenderer({
         setDrawerOpen(true);
         showToast("PanelMate Offline / Diagnostics");
       } else {
-        selectPage(action.target_page, true);
+        selectPage(action.target_page, false);
         wsClient.sendDiscreteAction(templateId, action);
       }
     } else {

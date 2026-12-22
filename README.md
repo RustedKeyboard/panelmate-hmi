@@ -2,7 +2,7 @@
 
 An open-source HMI runtime and configuration converter that turns legacy **PanelMate Power Pro** configurations into a transport-agnostic JSON project and runs them as a fast, accessible, shop-floor-ready HMI.
 
-> **Latest Release:** [**PanelMate Open HMI v0.3.4**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.4) — Standalone Windows x64 `PanelMateHMI.exe` (statically linked `libplctag` + static MSVC runtime + native Edge WebView2, zero external DLLs) and `SHA256SUMS.txt`. Browse all builds on the [**Releases page**](https://github.com/RustedKeyboard/panelmate-hmi/releases).
+> **Latest Release:** [**PanelMate Open HMI v0.3.5**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.5) — Standalone Windows x64 `PanelMateHMI.exe` (statically linked `libplctag` + static MSVC runtime + native Edge WebView2, zero external DLLs) and `SHA256SUMS.txt`. Browse all builds on the [**Releases page**](https://github.com/RustedKeyboard/panelmate-hmi/releases).
 
 - **Windows 10/11 Single-EXE Runtime (Recommended):** Self-contained native Rust executable (`PanelMateHMI.exe`) with an embedded **Configuration Wizard (`/setup`)**, statically linked **`libplctag`** (plus a pure-Rust native CIP/PCCC fallback) for **ControlLogix `1756-DHRIO` → DH+ → PLC-5 / SLC 500**, native Edge WebView2 windowing (with Edge/Chrome `--app` fallback), optional Supervisor PIN, and a portable `data/` folder right beside the `.exe`.
 - **Python Reference Runtime & Converter:** FastAPI + WebSocket backend with `pycomm3` multi-PLC `1756-DHRIO` routing, OPC-UA (`asyncua`), Linux kiosk deployment (`Cage` + `Chromium`), and build-time CLI conversion.
@@ -13,7 +13,7 @@ Both runtimes share the **same zero-build vanilla HTML5/CSS3/SVG/ES6 HMI fronten
 
 ## Quick Start — Windows Single-EXE (`PanelMateHMI.exe`)
 
-1. Download **`PanelMateHMI.exe`** and **`SHA256SUMS.txt`** from [**Release v0.3.4**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.4) (or build locally on Windows 10/11 with `packaging\build_windows.bat`).
+1. Download **`PanelMateHMI.exe`** and **`SHA256SUMS.txt`** from [**Release v0.3.5**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.5) (or build locally on Windows 10/11 with `packaging\build_windows.bat`).
 2. *(Optional)* Verify the download checksum in PowerShell or Command Prompt:
    ```bat
    certutil -hashfile PanelMateHMI.exe SHA256

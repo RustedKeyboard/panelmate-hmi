@@ -31,12 +31,15 @@ export class HMIWebSocketClient {
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
     this.staleCheckTimer = null;
+    this.pingTimer = null;
     this.lastServerMessageAt = 0;
+    this.serverStale = false;
 
     // Active momentary holds: templateId -> { address, timerId }
     this.activeHolds = new Map();
     this.heartbeatIntervalMs = 150;
-    this.staleTimeoutMs = 3500;
+    this.pingIntervalMs = 1500;
+    this.staleTimeoutMs = 10000;
   }
 
   connect() {
@@ -56,6 +59,7 @@ export class HMIWebSocketClient {
 
     this.ws.addEventListener("open", () => {
       this.wsConnected = true;
+      this.serverStale = false;
       this.reconnectAttempts = 0;
       this.lastServerMessageAt = Date.now();
       this._startStaleMonitor();
@@ -85,10 +89,26 @@ export class HMIWebSocketClient {
   _dispatch(msg) {
     switch (msg.type) {
       case "welcome":
+        this.serverStale = false;
         if (this.onWelcome) this.onWelcome(msg);
         break;
 
+      case "pong":
+        if (this.serverStale) {
+          this.serverStale = false;
+          if (this.onDisconnectChange && this.wsConnected && this.plcConnected) {
+            this.onDisconnectChange({
+              disconnected: false,
+              source: "ok",
+              reason: "OK",
+              attempts: 0,
+            });
+          }
+        }
+        break;
+
       case "state_update":
+        this.serverStale = false;
         this.plcConnected = Boolean(msg.comms && msg.comms.connected);
         if (this.onDisconnectChange) {
           this.onDisconnectChange({
@@ -138,6 +158,7 @@ export class HMIWebSocketClient {
   _handleWsDrop(reason) {
     this.wsConnected = false;
     this.plcConnected = false;
+    this.serverStale = false;
     this.releaseAllMomentaryLocalOnly();
     this._stopStaleMonitor();
 
@@ -165,10 +186,15 @@ export class HMIWebSocketClient {
 
   _startStaleMonitor() {
     this._stopStaleMonitor();
+    this.pingTimer = setInterval(() => {
+      if (!this.wsConnected) return;
+      this.send({ type: "ping" });
+    }, this.pingIntervalMs);
     this.staleCheckTimer = setInterval(() => {
       if (!this.wsConnected) return;
       const age = Date.now() - this.lastServerMessageAt;
       if (age > this.staleTimeoutMs) {
+        this.serverStale = true;
         if (this.onDisconnectChange) {
           this.onDisconnectChange({
             disconnected: true,
@@ -182,6 +208,10 @@ export class HMIWebSocketClient {
   }
 
   _stopStaleMonitor() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
     if (this.staleCheckTimer) {
       clearInterval(this.staleCheckTimer);
       this.staleCheckTimer = null;
