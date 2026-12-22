@@ -47,6 +47,8 @@ pub struct ProjectMetadata {
     pub source: String,
     pub converted_at: String,
     pub default_page_id: String,
+    pub page_change_to_plc: Option<String>,
+    pub page_change_from_plc: Option<String>,
 }
 
 impl Default for ProjectMetadata {
@@ -56,6 +58,8 @@ impl Default for ProjectMetadata {
             source: "PanelMate Power Pro".to_string(),
             converted_at: String::new(),
             default_page_id: "page_0".to_string(),
+            page_change_to_plc: None,
+            page_change_from_plc: None,
         }
     }
 }
@@ -282,6 +286,14 @@ impl ProjectSchema {
             ("source", JsonValue::from(self.metadata.source.as_str())),
             ("converted_at", JsonValue::from(self.metadata.converted_at.as_str())),
             ("default_page_id", JsonValue::from(self.metadata.default_page_id.as_str())),
+            (
+                "page_change_to_plc",
+                JsonValue::from(self.metadata.page_change_to_plc.clone()),
+            ),
+            (
+                "page_change_from_plc",
+                JsonValue::from(self.metadata.page_change_from_plc.clone()),
+            ),
         ]);
 
         let mut msgs_obj = BTreeMap::new();
@@ -343,6 +355,18 @@ impl ProjectSchema {
             }
             if let Some(s) = meta.get_str("default_page_id") {
                 proj.metadata.default_page_id = s.to_string();
+            }
+            if let Some(s) = meta.get_str("page_change_to_plc") {
+                let valid = validate_transport_agnostic_address(s)?;
+                if !valid.is_empty() {
+                    proj.metadata.page_change_to_plc = Some(valid);
+                }
+            }
+            if let Some(s) = meta.get_str("page_change_from_plc") {
+                let valid = validate_transport_agnostic_address(s)?;
+                if !valid.is_empty() {
+                    proj.metadata.page_change_from_plc = Some(valid);
+                }
             }
         }
         if let Some(msgs) = v.get("messages").and_then(|x| x.as_object()) {

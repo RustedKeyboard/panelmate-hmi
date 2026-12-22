@@ -148,13 +148,19 @@ fn build_active_runtime(
         logger.log_comms_event(driver.driver_name(), "CONNECT_FAILED", &err);
     }
 
-    let poller = Arc::new(DemandPoller::new(
-        Arc::clone(&project),
-        Arc::clone(&driver),
-        Arc::clone(&logger),
-        cfg.polling.interval_ms,
-        cfg.polling.reconnect_delay_ms,
-    ));
+    let poller = Arc::new(
+        DemandPoller::new(
+            Arc::clone(&project),
+            Arc::clone(&driver),
+            Arc::clone(&logger),
+            cfg.polling.interval_ms,
+            cfg.polling.reconnect_delay_ms,
+        )
+        .with_page_registers(
+            cfg.page_change_to_plc.as_deref(),
+            cfg.page_change_from_plc.as_deref(),
+        ),
+    );
 
     let poller_weak = Arc::downgrade(&poller);
     let on_force_release: ForceReleaseCallback = Arc::new(move |cid, addr, detail| {
@@ -413,6 +419,7 @@ fn handle_connection(mut stream: TcpStream, ctx: Arc<ServerContext>) {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/health") => {
             let (comms_ok, comms_reason, polled_tags, active_alarms) = rt.poller.comms_snapshot();
+            let (page_to_plc, page_from_plc) = rt.poller.page_registers();
             let payload = JsonValue::from_pairs([
                 ("status", JsonValue::from(if comms_ok { "ok" } else { "degraded" })),
                 ("engine", JsonValue::from("rust")),
@@ -422,6 +429,9 @@ fn handle_connection(mut stream: TcpStream, ctx: Arc<ServerContext>) {
                 ("read_only", JsonValue::Bool(rt.config.read_only)),
                 ("comms_ok", JsonValue::Bool(comms_ok)),
                 ("comms_reason", JsonValue::String(comms_reason)),
+                ("poll_ms", JsonValue::Int(rt.poller.last_poll_ms() as i64)),
+                ("page_change_to_plc", JsonValue::from(page_to_plc)),
+                ("page_change_from_plc", JsonValue::from(page_from_plc)),
                 ("connected_clients", JsonValue::Int(rt.poller.connected_client_count() as i64)),
                 ("polled_tags", JsonValue::from(polled_tags)),
                 ("active_alarms", JsonValue::Int(active_alarms as i64)),
@@ -560,6 +570,14 @@ fn handle_connection(mut stream: TcpStream, ctx: Arc<ServerContext>) {
                 ("templates", JsonValue::Int(rt.project.total_templates() as i64)),
                 ("messages", JsonValue::Int(rt.project.messages.len() as i64)),
                 ("unique_tags", JsonValue::Int(rt.project.unique_tags().len() as i64)),
+                (
+                    "page_change_to_plc",
+                    JsonValue::from(rt.project.metadata.page_change_to_plc.clone()),
+                ),
+                (
+                    "page_change_from_plc",
+                    JsonValue::from(rt.project.metadata.page_change_from_plc.clone()),
+                ),
             ]);
             let resp = JsonValue::from_pairs([
                 ("setup_required", JsonValue::Bool(rt.setup_required)),
@@ -604,6 +622,14 @@ fn handle_connection(mut stream: TcpStream, ctx: Arc<ServerContext>) {
                         ("templates", JsonValue::Int(conv.project.total_templates() as i64)),
                         ("messages", JsonValue::Int(conv.project.messages.len() as i64)),
                         ("unique_tags", JsonValue::Int(conv.project.unique_tags().len() as i64)),
+                        (
+                            "page_change_to_plc",
+                            JsonValue::from(conv.project.metadata.page_change_to_plc.clone()),
+                        ),
+                        (
+                            "page_change_from_plc",
+                            JsonValue::from(conv.project.metadata.page_change_from_plc.clone()),
+                        ),
                     ]);
                     let hints_val = conv
                         .comm_hints
@@ -837,6 +863,9 @@ fn handle_websocket(mut read_stream: TcpStream, ctx: Arc<ServerContext>) {
             }
             Ok(WsMessage::Close) | Err(_) => break,
             Ok(WsMessage::Text(text)) => {
+                if let Some(synced_page) = rt.poller.client_page(&client_id) {
+                    current_page = synced_page;
+                }
                 let msg = match JsonValue::parse(&text) {
                     Ok(v) => v,
                     Err(_) => continue,

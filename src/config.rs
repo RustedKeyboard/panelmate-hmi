@@ -31,7 +31,7 @@ pub struct PollingConfig {
 impl Default for PollingConfig {
     fn default() -> Self {
         Self {
-            interval_ms: 500,
+            interval_ms: 200,
             reconnect_delay_ms: 2000,
         }
     }
@@ -174,6 +174,8 @@ pub struct RuntimeConfig {
     pub read_only: bool,
     pub setup_pin: String,
     pub kiosk_fullscreen: bool,
+    pub page_change_to_plc: Option<String>,
+    pub page_change_from_plc: Option<String>,
     pub server: ServerConfig,
     pub polling: PollingConfig,
     pub watchdog: WatchdogConfig,
@@ -189,6 +191,8 @@ impl Default for RuntimeConfig {
             read_only: true,
             setup_pin: String::new(),
             kiosk_fullscreen: false,
+            page_change_to_plc: None,
+            page_change_from_plc: None,
             server: ServerConfig::default(),
             polling: PollingConfig::default(),
             watchdog: WatchdogConfig::default(),
@@ -214,6 +218,18 @@ impl RuntimeConfig {
         }
         if let Some(b) = v.get_bool("kiosk_fullscreen") {
             cfg.kiosk_fullscreen = b;
+        }
+        if let Some(s) = v.get_str("page_change_to_plc") {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                cfg.page_change_to_plc = Some(trimmed.to_uppercase());
+            }
+        }
+        if let Some(s) = v.get_str("page_change_from_plc") {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                cfg.page_change_from_plc = Some(trimmed.to_uppercase());
+            }
         }
         if let Some(srv) = v.get("server") {
             if let Some(h) = srv.get_str("host") {
@@ -418,6 +434,14 @@ impl RuntimeConfig {
             ("database_path", JsonValue::from(self.database_path.as_str())),
             ("read_only", JsonValue::from(self.read_only)),
             ("kiosk_fullscreen", JsonValue::from(self.kiosk_fullscreen)),
+            (
+                "page_change_to_plc",
+                JsonValue::from(self.page_change_to_plc.clone()),
+            ),
+            (
+                "page_change_from_plc",
+                JsonValue::from(self.page_change_from_plc.clone()),
+            ),
             (
                 "server",
                 JsonValue::from_pairs([

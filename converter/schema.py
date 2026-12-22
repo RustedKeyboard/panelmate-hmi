@@ -27,6 +27,13 @@ class ProjectMetadata(BaseModel):
     source: str = "PanelMate Power Pro"
     converted_at: str = ""
     default_page_id: str = "page_1"
+    page_change_to_plc: str | None = None
+    page_change_from_plc: str | None = None
+
+    @field_validator("page_change_to_plc", "page_change_from_plc")
+    @classmethod
+    def validate_page_registers(cls, v: str | None) -> str | None:
+        return _validate_transport_agnostic_address(v)
 
 
 class BackgroundPrimitive(BaseModel):

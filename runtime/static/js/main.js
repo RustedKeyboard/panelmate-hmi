@@ -400,7 +400,10 @@ const wsClient = new HMIWebSocketClient({
   },
   onStateUpdate: (payload) => {
     state.lastPayload = payload;
-    dom.tagsPill.textContent = `TAGS: ${payload.polled_tag_count ?? 0}`;
+    const tagCount = payload.polled_tag_count ?? 0;
+    const pollMs = payload.poll_ms;
+    dom.tagsPill.textContent =
+      typeof pollMs === "number" ? `TAGS: ${tagCount} · ${pollMs}ms` : `TAGS: ${tagCount}`;
 
     const alarmCount = (payload.alarms || []).length;
     dom.headerAlarmCount.textContent = String(alarmCount);
