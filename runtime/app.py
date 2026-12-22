@@ -164,7 +164,7 @@ def create_app(
 
     app = FastAPI(
         title="PanelMate Open HMI Runtime",
-        version="1.0.0",
+        version="0.3.0",
         description="Accessible shop-floor HMI runtime emulating PanelMate Power Pro configurations.",
         lifespan=lifespan,
     )
