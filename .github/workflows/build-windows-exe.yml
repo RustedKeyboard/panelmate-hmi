@@ -138,8 +138,8 @@ jobs:
             if ($ver -notmatch 'PanelMateHMI\s+0\.3\.1') { throw "Unexpected version output: $ver" }
             & "$smokeDir\PanelMateHMI.exe" --help
             if ($LASTEXITCODE -ne 0) { throw "--help exited with code $LASTEXITCODE" }
-            $sampleReport = (Resolve-Path converter\samples\sample_panelmate_report.txt).Path
-            & "$smokeDir\PanelMateHMI.exe" --convert $sampleReport "$smokeDir\converted.json"
+            $sampleInput = (Resolve-Path sample_project.json).Path
+            & "$smokeDir\PanelMateHMI.exe" --convert $sampleInput "$smokeDir\converted.json"
             if ($LASTEXITCODE -ne 0) { throw "--convert exited with code $LASTEXITCODE" }
             if (-not (Test-Path "$smokeDir\converted.json")) { throw "converted.json was not created" }
             Write-Host "Isolated smoke test passed!"
