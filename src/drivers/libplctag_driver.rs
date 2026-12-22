@@ -180,10 +180,10 @@ impl PlcDriver for LibPlcTagDhrioDriver {
             }
 
             let val = if parsed.bit.is_some() {
-                let b = tag
+                let b: bool = tag
                     .get_bit(0)
                     .map_err(|e| format!("libplctag get_bit '{}' failed: {:?}", key, e))?;
-                JsonValue::Int(if b != 0 { 1 } else { 0 })
+                JsonValue::Int(if b { 1 } else { 0 })
             } else if parsed.file_type == 'F' {
                 let f: f32 = tag
                     .get_f32(0)
@@ -227,7 +227,7 @@ impl PlcDriver for LibPlcTagDhrioDriver {
         }
         let tag = st.tags.get(&key).unwrap();
         if parsed.bit.is_some() {
-            tag.set_bit(0, if value.is_truthy() { 1 } else { 0 })
+            tag.set_bit(0, value.is_truthy())
                 .map_err(|e| format!("libplctag set_bit '{}' failed: {:?}", key, e))?;
         } else if parsed.file_type == 'F' {
             tag.set_f32(0, value.as_f64().unwrap_or(0.0) as f32)

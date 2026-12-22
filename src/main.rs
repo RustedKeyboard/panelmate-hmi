@@ -231,8 +231,12 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         }
     } else {
-        window::open_hmi_window(&target_url, kiosk);
-        println!("[PanelMateHMI] Window closed; releasing holds and shutting down cleanly...");
+        let ctx_close = std::sync::Arc::clone(&server.ctx);
+        let on_close = std::sync::Arc::new(move || {
+            println!("[PanelMateHMI] Window closed; releasing holds and shutting down cleanly...");
+            ctx_close.shutdown();
+        });
+        window::open_hmi_window(&target_url, kiosk, on_close);
         server.stop();
     }
 }

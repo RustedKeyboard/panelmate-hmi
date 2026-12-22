@@ -7,22 +7,28 @@
 //!   (or default browser) and waits cleanly.
 
 use std::process::Command;
+use std::sync::Arc;
 
-/// Open the HMI desktop window pointing to `url`. Returns when the window closes.
-pub fn open_hmi_window(url: &str, kiosk: bool) {
+/// Open the HMI desktop window pointing to `url`. Calls `on_close` when the window closes.
+pub fn open_hmi_window(url: &str, kiosk: bool, on_close: Arc<dyn Fn() + Send + Sync>) {
     #[cfg(all(target_os = "windows", feature = "webview2"))]
     {
-        if launch_webview2_window(url, kiosk).is_ok() {
+        if launch_webview2_window(url, kiosk, Arc::clone(&on_close)).is_ok() {
             return;
         }
         eprintln!("[PanelMateHMI] WebView2 unavailable; falling back to Edge/Chrome --app mode...");
     }
 
     launch_browser_app_fallback(url, kiosk);
+    on_close();
 }
 
 #[cfg(all(target_os = "windows", feature = "webview2"))]
-fn launch_webview2_window(url: &str, kiosk: bool) -> Result<(), String> {
+fn launch_webview2_window(
+    url: &str,
+    kiosk: bool,
+    on_close: Arc<dyn Fn() + Send + Sync>,
+) -> Result<(), String> {
     use tao::dpi::LogicalSize;
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoop};
@@ -52,6 +58,7 @@ fn launch_webview2_window(url: &str, kiosk: bool) -> Result<(), String> {
             ..
         } = event
         {
+            on_close();
             *control_flow = ControlFlow::Exit;
         }
     });
