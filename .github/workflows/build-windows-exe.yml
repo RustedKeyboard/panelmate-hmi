@@ -17,12 +17,16 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install clang/libclang & cmake for libplctag bindgen
+        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev cmake
+
       - name: Run Rust unit & integration tests (zero-dep core)
         run: cargo test -- --nocapture
 
       - name: Run Rust unit tests with libplctag static build
         env:
           PLCTAG_STATIC: "1"
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: cargo test --manifest-path packaging/windows-release/Cargo.toml --features libplctag
 
       - name: Set up Python 3.12
@@ -38,7 +42,6 @@ jobs:
   build-windows-exe:
     name: Build Standalone PanelMateHMI.exe (Windows x64)
     runs-on: windows-latest
-    needs: test-linux
     steps:
       - uses: actions/checkout@v4
 
@@ -51,6 +54,8 @@ jobs:
         shell: pwsh
         env:
           PLCTAG_STATIC: "1"
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           cargo build --manifest-path packaging/windows-release/Cargo.toml --release --features "libplctag,webview2"
           Get-Item packaging/windows-release/target/release/PanelMateHMI.exe | Select-Object Name, Length

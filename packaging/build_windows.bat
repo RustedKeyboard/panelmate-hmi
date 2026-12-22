@@ -18,6 +18,7 @@ if errorlevel 1 (
 ) else (
     echo [INFO] Building with statically linked libplctag + native Edge WebView2...
     set PLCTAG_STATIC=1
+    set CMAKE_POLICY_VERSION_MINIMUM=3.5
     cargo build --manifest-path packaging\windows-release\Cargo.toml --release --features "libplctag,webview2"
 )
 
