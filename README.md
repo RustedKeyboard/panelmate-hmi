@@ -11,6 +11,20 @@ Both runtimes share the **same zero-build vanilla HTML5/CSS3/SVG/ES6 HMI fronten
 
 ---
 
+## Screenshots
+
+*All screenshots below are captured from the included mock-up demo project (`sample_project.json`) running with the built-in Mock PLC driver.*
+
+| Main Operator Screen (Classic Mode) | Process & Valves Screen |
+| :---: | :---: |
+| ![Main Operator Screen](docs/screenshots/main-operator-screen.png) | ![Tank Process & Valves](docs/screenshots/tank-process-valves.png) |
+
+| In-Browser Edit Mode (`Alt+E`) | Accessible High-Contrast Mode (`Alt+A`) |
+| :---: | :---: |
+| ![In-Browser Edit Mode](docs/screenshots/in-browser-edit-mode.png) | ![Accessible High-Contrast Mode](docs/screenshots/accessible-high-contrast.png) |
+
+---
+
 ## Quick Start — Windows Single-EXE (`PanelMateHMI.exe`)
 
 1. Download **`PanelMateHMI.exe`** and **`SHA256SUMS.txt`** from [**Release v0.3.7**](https://github.com/RustedKeyboard/panelmate-hmi/releases/tag/v0.3.7) (or build locally on Windows 10/11 with `packaging\build_windows.bat`).
@@ -331,3 +345,9 @@ cargo test
 - **DH+ node connection fails on `1756-DHRIO`:** Check whether the processor's rotary-switch node address is **octal (`0..77`)** or decimal (`0..63`) and match `dhplus_nodes_octal` in `/setup` (PanelMate and PLC-5 rotary switches use octal by default). Also double-check the `1756-DHRIO` chassis slot number and Channel A vs. Channel B.
 - **Forgot the Supervisor PIN:** Stop `PanelMateHMI.exe`, open `data/config.json` (or `%LOCALAPPDATA%\PanelMateHMI\config.json`) in a text editor, set `"setup_pin": ""`, save, and relaunch.
 - **Windows XP / older OS:** `PanelMateHMI.exe` targets **Windows 10 / 11 (64-bit)**. Use the XP machine only to print the `.txt` report, then run `PanelMateHMI.exe` on a modern Windows PC or panel PC.
+
+---
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0`)** — see [LICENSE](LICENSE) for full terms.

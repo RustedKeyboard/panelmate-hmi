@@ -1600,7 +1600,7 @@ mod tests {
     #[test]
     fn plans_contiguous_and_gapped_dhplus_read_blocks_with_split_fallback() {
         let raw_items: Vec<(&str, &str)> = vec![
-            // Station 3 Page 29 pattern: B91/96 (B91:6/0), B91/115 (B91:7/3), B91/144 (B91:9/0), B91/175 (B91:10/15)
+            // Multi-bit word coalescing pattern: B91/96 (B91:6/0), B91/115 (B91:7/3), B91/144 (B91:9/0), B91/175 (B91:10/15)
             // Gap of 1 word (B91:8) -> coalesces into ONE 5-word block T::B91:6[5]
             ("T.B91/96", "T"),
             ("T.B91/115", "T"),
