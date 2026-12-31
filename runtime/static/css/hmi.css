@@ -632,6 +632,13 @@ html[data-mode="accessible"] .pixel-widget.pm-message-display .pm-indicator-plc-
   color: #fde68a;
   font-size: clamp(6.5px, 1.05vh, 10px) !important;
 }
+.hmi-canvas.is-edit-mode .pm-indicator-plc-addr.is-fallback {
+  border-left: 1px dashed rgba(255, 255, 255, 0.55);
+  opacity: 0.92;
+}
+html[data-show-plc-addr="false"] .hmi-canvas:not(.is-edit-mode) .pm-indicator-plc-addr {
+  display: none !important;
+}
 .hmi-canvas.is-edit-mode .pm-edit-empty-msg {
   border: 1px dashed rgba(148, 163, 184, 0.55) !important;
 }

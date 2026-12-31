@@ -36,6 +36,8 @@ const dom = {
   pageTabs: document.getElementById("page-tabs"),
   btnModeToggle: document.getElementById("btn-mode-toggle"),
   modeToggleLabel: document.getElementById("mode-toggle-label"),
+  btnPlcAddrToggle: document.getElementById("btn-plc-addr-toggle"),
+  plcAddrToggleLabel: document.getElementById("plc-addr-toggle-label"),
   btnFontDown: document.getElementById("btn-font-down"),
   btnFontUp: document.getElementById("btn-font-up"),
   fontScaleReadout: document.getElementById("font-scale-readout"),
@@ -82,6 +84,18 @@ function applyMode(mode) {
   dom.modeToggleLabel.textContent = isA11y ? "Classic Mode" : "Accessible Mode";
   if (state.lastPayload) {
     renderer.applyStateUpdate(state.lastPayload);
+  }
+}
+
+function applyShowPlcAddr(show) {
+  const enabled = Boolean(show);
+  document.documentElement.dataset.showPlcAddr = enabled ? "true" : "false";
+  localStorage.setItem("hmi_show_plc_addr", enabled ? "true" : "false");
+  if (dom.btnPlcAddrToggle) {
+    dom.btnPlcAddrToggle.setAttribute("aria-pressed", String(enabled));
+  }
+  if (dom.plcAddrToggleLabel) {
+    dom.plcAddrToggleLabel.textContent = enabled ? "PLC Addr: ON" : "PLC Addr: OFF";
   }
 }
 
@@ -488,6 +502,10 @@ dom.btnModeToggle.addEventListener("click", () => {
   const next = document.documentElement.dataset.mode === "accessible" ? "classic" : "accessible";
   applyMode(next);
 });
+dom.btnPlcAddrToggle?.addEventListener("click", () => {
+  const next = document.documentElement.dataset.showPlcAddr !== "true";
+  applyShowPlcAddr(next);
+});
 dom.btnFontDown.addEventListener("click", () => stepFontScale(-1));
 dom.btnFontUp.addEventListener("click", () => stepFontScale(1));
 dom.btnLogsDrawer.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
@@ -558,6 +576,9 @@ window.addEventListener("keydown", (e) => {
   if (e.altKey && e.key.toLowerCase() === "a") {
     e.preventDefault();
     applyMode(document.documentElement.dataset.mode === "accessible" ? "classic" : "accessible");
+  } else if (e.altKey && e.key.toLowerCase() === "p") {
+    e.preventDefault();
+    applyShowPlcAddr(document.documentElement.dataset.showPlcAddr !== "true");
   } else if (e.altKey && e.key.toLowerCase() === "l") {
     e.preventDefault();
     setDrawerOpen(!state.drawerOpen);
@@ -582,5 +603,6 @@ setInterval(updateClock, 1000);
 
 // Initialize persisted display preferences and connect WebSocket
 applyMode(localStorage.getItem("hmi_mode") || "classic");
+applyShowPlcAddr(localStorage.getItem("hmi_show_plc_addr") === "true");
 applyFontScale(Number(localStorage.getItem("hmi_font_scale") || 100));
 wsClient.connect();

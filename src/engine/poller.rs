@@ -531,17 +531,35 @@ impl DemandPoller {
                                 .and_then(|s| s.get("bg"))
                                 .map(String::as_str)
                                 .unwrap_or("#0f172a");
-                            let plc_addr = self
+                            let source_plc_addr = tpl
+                                .value_expression
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .or_else(|| tpl.tags.first().cloned());
+                            let custom_plc_addr = self
                                 .project
                                 .message_addresses
                                 .get(&msg_key)
-                                .map(|s| JsonValue::from(s.as_str()))
+                                .map(|s| s.trim())
+                                .filter(|s| !s.is_empty());
+                            let plc_addr = custom_plc_addr
+                                .map(JsonValue::from)
+                                .or_else(|| {
+                                    source_plc_addr.as_deref().map(JsonValue::from)
+                                })
+                                .unwrap_or(JsonValue::Null);
+                            let source_plc_addr_json = source_plc_addr
+                                .as_deref()
+                                .map(JsonValue::from)
                                 .unwrap_or(JsonValue::Null);
                             matched_state = Some(JsonValue::from_pairs([
                                 ("index", JsonValue::Int(0)),
                                 ("label", JsonValue::from(msg_txt.as_str())),
                                 ("message_id", JsonValue::from(msg_key.as_str())),
                                 ("plc_address", plc_addr),
+                                ("source_plc_address", source_plc_addr_json),
                                 ("fg", JsonValue::from(fg)),
                                 ("bg", JsonValue::from(bg)),
                                 ("blink", JsonValue::Bool(false)),
@@ -1211,11 +1229,13 @@ mod tests {
         assert_eq!(r1.get_str("label"), Some("Master E-Stop Not Reset"));
         assert_eq!(r1.get_str("message_id"), Some("10"));
         assert_eq!(r1.get_str("plc_address"), Some("B353/223"));
+        assert_eq!(r1.get_str("source_plc_address"), Some("N453:60+10"));
 
         let r2 = snap.get("templates").unwrap().get("row_2").unwrap().get("state").unwrap();
         assert_eq!(r2.get_str("label"), Some("Safety Mat Tripped"));
         assert_eq!(r2.get_str("message_id"), Some("11"));
-        assert_eq!(r2.get("plc_address"), Some(&JsonValue::Null));
+        assert_eq!(r2.get_str("plc_address"), Some("N453:61+10"));
+        assert_eq!(r2.get_str("source_plc_address"), Some("N453:61+10"));
 
         let _ = std::fs::remove_file(&log_path);
     }

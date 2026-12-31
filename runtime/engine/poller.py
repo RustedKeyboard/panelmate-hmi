@@ -278,11 +278,15 @@ class DemandPoller:
                         msg_key = ""
                     if msg_key and msg_key in self.project.messages:
                         style = self.project.message_styles.get(msg_key, {})
+                        expr_source = (tpl.value_expression or "").strip() or None
+                        source_plc_addr = expr_source or (tpl.tags[0] if tpl.tags else None)
+                        custom_plc_addr = (self.project.message_addresses.get(msg_key) or "").strip() or None
                         matched_state = {
                             "index": 0,
                             "label": self.project.messages[msg_key],
                             "message_id": msg_key,
-                            "plc_address": self.project.message_addresses.get(msg_key),
+                            "plc_address": custom_plc_addr or source_plc_addr,
+                            "source_plc_address": source_plc_addr,
                             "fg": style.get("fg", "#f1f5f9"),
                             "bg": style.get("bg", "#0f172a"),
                             "blink": False,

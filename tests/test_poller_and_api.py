@@ -276,9 +276,11 @@ def test_message_display_plc_address_snapshot_and_project_save(tmp_path: Path):
             assert r1["label"] == "Master E-Stop Not Reset"
             assert r1["message_id"] == "10"
             assert r1["plc_address"] == "B353/223"
+            assert r1["source_plc_address"] == "N453:60+10"
             assert r2["label"] == "Safety Mat Zone 3"
             assert r2["message_id"] == "11"
-            assert r2["plc_address"] is None
+            assert r2["plc_address"] == "N453:61+10"
+            assert r2["source_plc_address"] == "N453:61+10"
 
         # Edit message_addresses via POST /api/project and confirm persistence
         proj = client.get("/api/project").json()

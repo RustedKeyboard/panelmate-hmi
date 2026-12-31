@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-mode="classic" data-font-scale="100">
+<html lang="en" data-mode="classic" data-font-scale="100" data-show-plc-addr="false">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -43,6 +43,17 @@
         >
           <span class="btn-icon" aria-hidden="true">&#9680;</span>
           <span id="mode-toggle-label">Accessible Mode</span>
+        </button>
+
+        <button
+          type="button"
+          class="toolbar-btn"
+          id="btn-plc-addr-toggle"
+          aria-pressed="false"
+          title="Show or hide PLC addresses on alarms and messages (Alt+P)"
+        >
+          <span class="btn-icon" aria-hidden="true">#</span>
+          <span id="plc-addr-toggle-label">PLC Addr: OFF</span>
         </button>
 
         <div class="font-scale-group" role="group" aria-label="Font size controls">

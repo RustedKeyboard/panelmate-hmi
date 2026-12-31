@@ -1487,12 +1487,23 @@ export class PageRenderer {
     }
   }
 
+  _extractSourcePlcAddress(tpl) {
+    const expr = String(tpl?.value_expression || "").trim();
+    if (expr) return expr;
+    if (Array.isArray(tpl?.tags) && tpl.tags.length > 0) {
+      const first = String(tpl.tags[0] || "").trim();
+      if (first) return first;
+    }
+    return "";
+  }
+
   _updateIndicator(root, refs, tpl, st, accessible) {
     const isVisText = Boolean(tpl?.options?.visibility_text);
     const isMsgDisp = Boolean(tpl?.options?.message_display);
     let effSt = st;
     let activeMsgId = null;
     let plcAddress = "";
+    let isFallbackAddr = false;
 
     if (isMsgDisp) {
       const previewMsgId =
@@ -1504,6 +1515,12 @@ export class PageRenderer {
         (st?.message_id !== undefined && st?.message_id !== null ? String(st.message_id) : null);
 
       const proj = this.getProject ? this.getProject() : null;
+      const sourcePlcAddr = String(
+        (this.editMode
+          ? this._extractSourcePlcAddress(tpl) || st?.source_plc_address
+          : st?.source_plc_address || this._extractSourcePlcAddress(tpl)) || ""
+      ).trim();
+
       if (activeMsgId && this.editMode && proj) {
         const draftText = proj.messages?.[activeMsgId];
         if (draftText !== undefined) {
@@ -1517,11 +1534,23 @@ export class PageRenderer {
             blink: Boolean(st?.blink),
           };
         }
-        plcAddress = String(proj.message_addresses?.[activeMsgId] || "").trim();
+        const customAddr = String(proj.message_addresses?.[activeMsgId] || "").trim();
+        plcAddress = customAddr || sourcePlcAddr;
+        isFallbackAddr = !customAddr && Boolean(sourcePlcAddr);
       } else {
-        plcAddress = String(
-          st?.plc_address || (activeMsgId && proj?.message_addresses?.[activeMsgId]) || ""
+        const customAddr = String(
+          (activeMsgId && proj?.message_addresses?.[activeMsgId]) || ""
         ).trim();
+        const serverAddr = String(st?.plc_address || "").trim();
+        if (customAddr) {
+          plcAddress = customAddr;
+        } else if (serverAddr) {
+          plcAddress = serverAddr;
+          isFallbackAddr = Boolean(sourcePlcAddr) && serverAddr.toUpperCase() === sourcePlcAddr.toUpperCase();
+        } else if (activeMsgId && sourcePlcAddr) {
+          plcAddress = sourcePlcAddr;
+          isFallbackAddr = true;
+        }
       }
     } else if (st?.plc_address) {
       plcAddress = String(st.plc_address).trim();
@@ -1536,7 +1565,8 @@ export class PageRenderer {
       if (refs.plcAddrEl) {
         refs.plcAddrEl.textContent = "";
         refs.plcAddrEl.classList.add("hidden");
-        refs.plcAddrEl.classList.remove("is-missing");
+        refs.plcAddrEl.classList.remove("is-missing", "is-fallback");
+        refs.plcAddrEl.removeAttribute("title");
       }
       if (this.editMode) {
         root.style.visibility = "visible";
@@ -1571,14 +1601,20 @@ export class PageRenderer {
       if (plcAddress) {
         refs.plcAddrEl.textContent = plcAddress;
         refs.plcAddrEl.classList.remove("hidden", "is-missing");
+        refs.plcAddrEl.classList.toggle("is-fallback", isFallbackAddr);
+        refs.plcAddrEl.title = isFallbackAddr
+          ? `Source PLC tag (${plcAddress}) — override per-message in Edit Mode`
+          : `PLC Address: ${plcAddress}`;
       } else if (isMsgDisp && this.editMode && activeMsgId) {
         refs.plcAddrEl.textContent = "NO PLC ADDR";
-        refs.plcAddrEl.classList.remove("hidden");
+        refs.plcAddrEl.classList.remove("hidden", "is-fallback");
         refs.plcAddrEl.classList.add("is-missing");
+        refs.plcAddrEl.title = "No PLC address configured";
       } else {
         refs.plcAddrEl.textContent = "";
         refs.plcAddrEl.classList.add("hidden");
-        refs.plcAddrEl.classList.remove("is-missing");
+        refs.plcAddrEl.classList.remove("is-missing", "is-fallback");
+        refs.plcAddrEl.removeAttribute("title");
       }
     }
 

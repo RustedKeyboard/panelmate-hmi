@@ -918,6 +918,16 @@ export class HMIEditor {
     this._rerenderCanvas();
   }
 
+  _extractSourcePlcAddress(tpl) {
+    const expr = String(tpl?.value_expression || "").trim();
+    if (expr) return expr;
+    if (Array.isArray(tpl?.tags) && tpl.tags.length > 0) {
+      const first = String(tpl.tags[0] || "").trim();
+      if (first) return first;
+    }
+    return "";
+  }
+
   _renderInlineAlarmMessagesHtml(page, targetTpl = null) {
     const msgDisplays = this._getPageMessageDisplays(page);
     if (!targetTpl && msgDisplays.length === 0) return "";
@@ -927,6 +937,7 @@ export class HMIEditor {
 
     const previewTpl = targetTpl || msgDisplays[0];
     const previewTplId = previewTpl?.id || null;
+    const previewSourceAddr = this._extractSourcePlcAddress(previewTpl);
     const previewingMsgId =
       previewTplId && this.renderer.editorPreviewMessage?.templateId === previewTplId
         ? String(this.renderer.editorPreviewMessage.messageId)
@@ -948,10 +959,14 @@ export class HMIEditor {
     if (targetTpl) {
       const liveId = this._getLiveMessageId(targetTpl.id);
       const focusedId = previewingMsgId || liveId;
+      const targetSourceAddr = this._extractSourcePlcAddress(targetTpl);
       if (focusedId && this.draftProject.messages[focusedId] !== undefined) {
         const txt = this.draftProject.messages[focusedId] || "";
         const addr = this.draftProject.message_addresses[focusedId] || "";
         const modeTag = previewingMsgId ? "Preview" : "Live";
+        const addrPlaceholder = targetSourceAddr
+          ? `Default: ${targetSourceAddr} (override e.g. B353/223)`
+          : "e.g. B353/223 or I:012/4";
         activeHtml = `
           <div class="ed-state-card" style="border-color:#0284c7;">
             <div class="ed-state-head">
@@ -968,7 +983,12 @@ export class HMIEditor {
             </div>
             <div class="ed-field">
               <label for="ed-active-msg-addr">PLC Address (Shown on Right)</label>
-              <input type="text" id="ed-active-msg-addr" list="editor-known-tags" data-active-msg-addr="${escapeAttr(focusedId)}" value="${escapeAttr(addr)}" placeholder="e.g. B353/223 or I:012/4" />
+              <input type="text" id="ed-active-msg-addr" list="editor-known-tags" data-active-msg-addr="${escapeAttr(focusedId)}" value="${escapeAttr(addr)}" placeholder="${escapeAttr(addrPlaceholder)}" />
+              ${
+                !addr && targetSourceAddr
+                  ? `<div class="ed-hint" style="margin-top:4px;">Showing source tag <strong>${escapeHtml(targetSourceAddr)}</strong> by default. Enter a fault bit to override.</div>`
+                  : ""
+              }
             </div>
           </div>
         `;
@@ -990,6 +1010,10 @@ export class HMIEditor {
           .map(({ tpl, mid }) => {
             const txt = this.draftProject.messages[mid] || "";
             const addr = this.draftProject.message_addresses[mid] || "";
+            const rowSourceAddr = this._extractSourcePlcAddress(tpl);
+            const rowPlaceholder = rowSourceAddr
+              ? `Default: ${rowSourceAddr}`
+              : "PLC address (e.g. B353/223)";
             return `
               <div class="ed-alarm-item" data-side-row-tpl="${escapeAttr(tpl.id)}">
                 <div class="ed-alarm-item-head" data-side-preview-msg="${escapeAttr(mid)}" data-side-preview-tpl="${escapeAttr(tpl.id)}" title="Click to select/preview">
@@ -997,7 +1021,7 @@ export class HMIEditor {
                   <span class="ed-alarm-item-txt">${escapeHtml(txt)}</span>
                 </div>
                 <div class="ed-alarm-item-row">
-                  <input type="text" list="editor-known-tags" data-side-msg-addr="${escapeAttr(mid)}" data-side-preview-tpl="${escapeAttr(tpl.id)}" value="${escapeAttr(addr)}" placeholder="PLC address (e.g. B353/223)" />
+                  <input type="text" list="editor-known-tags" data-side-msg-addr="${escapeAttr(mid)}" data-side-preview-tpl="${escapeAttr(tpl.id)}" value="${escapeAttr(addr)}" placeholder="${escapeAttr(rowPlaceholder)}" />
                 </div>
               </div>
             `;
@@ -1041,6 +1065,9 @@ export class HMIEditor {
     const start = this.sideMsgPage * this.sideMsgPageSize;
     const slice = filtered.slice(start, start + this.sideMsgPageSize);
 
+    const listPlaceholder = previewSourceAddr
+      ? `Default: ${previewSourceAddr}`
+      : "PLC address (right side)";
     const listItems = slice
       .map((k) => {
         const txt = this.draftProject.messages[k] || "";
@@ -1053,7 +1080,7 @@ export class HMIEditor {
               <span class="ed-alarm-item-txt">${escapeHtml(txt || "(empty)")}</span>
             </div>
             <div class="ed-alarm-item-row">
-              <input type="text" list="editor-known-tags" data-side-msg-addr="${escapeAttr(k)}" data-side-preview-tpl="${escapeAttr(previewTplId || "")}" value="${escapeAttr(addr)}" placeholder="PLC address (right side)" />
+              <input type="text" list="editor-known-tags" data-side-msg-addr="${escapeAttr(k)}" data-side-preview-tpl="${escapeAttr(previewTplId || "")}" value="${escapeAttr(addr)}" placeholder="${escapeAttr(listPlaceholder)}" />
             </div>
           </div>
         `;
