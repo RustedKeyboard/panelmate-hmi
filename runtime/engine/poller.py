@@ -281,6 +281,8 @@ class DemandPoller:
                         matched_state = {
                             "index": 0,
                             "label": self.project.messages[msg_key],
+                            "message_id": msg_key,
+                            "plc_address": self.project.message_addresses.get(msg_key),
                             "fg": style.get("fg", "#f1f5f9"),
                             "bg": style.get("bg", "#0f172a"),
                             "blink": False,

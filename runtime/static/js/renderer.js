@@ -52,6 +52,7 @@ export class PageRenderer {
     gridEl,
     svgEl,
     overlaySvgEl,
+    getProject,
     onDiscreteAction,
     onMomentaryPress,
     onMomentaryRelease,
@@ -64,6 +65,7 @@ export class PageRenderer {
     this.gridEl = gridEl;
     this.svgEl = svgEl;
     this.overlaySvgEl = overlaySvgEl || null;
+    this.getProject = getProject || null;
     this.onDiscreteAction = onDiscreteAction;
     this.onMomentaryPress = onMomentaryPress;
     this.onMomentaryRelease = onMomentaryRelease;
@@ -82,6 +84,7 @@ export class PageRenderer {
     this.editMode = false;
     this.editorSelection = null; // { kind: "template"|"primitive"|"page", id?, index? }
     this.editorPreviewState = null; // { templateId, index }
+    this.editorPreviewMessage = null; // { templateId, messageId }
     this.editorSnapPx = 4;
     this._bindEditorPointerHandlers();
   }
@@ -94,6 +97,7 @@ export class PageRenderer {
     if (!this.editMode) {
       this.editorSelection = null;
       this.editorPreviewState = null;
+      this.editorPreviewMessage = null;
     }
     if (this.currentPage) {
       this.renderPage(this.currentPage);
@@ -105,6 +109,14 @@ export class PageRenderer {
       this.editorPreviewState = { templateId, index: stateIndex };
     } else {
       this.editorPreviewState = null;
+    }
+  }
+
+  setEditorPreviewMessage(templateId, messageId) {
+    if (templateId && messageId !== null && messageId !== undefined && String(messageId).trim() !== "") {
+      this.editorPreviewMessage = { templateId, messageId: String(messageId) };
+    } else {
+      this.editorPreviewMessage = null;
     }
   }
 
@@ -564,6 +576,17 @@ export class PageRenderer {
 
     this.setSelectedTemplate(defaultSelected);
     this._applyEditorSelectionHighlight();
+    if (this.editMode && this.editorPreviewMessage) {
+      this._applyEditorPreviewOnly();
+    }
+  }
+
+  _applyEditorPreviewOnly() {
+    if (!this.editMode || !this.editorPreviewMessage) return;
+    const entry = this.widgetRefs.get(this.editorPreviewMessage.templateId);
+    if (!entry || entry.tpl.type !== "indicator") return;
+    const accessible = document.documentElement.dataset.mode === "accessible";
+    this._updateIndicator(entry.root, entry.refs, entry.tpl, null, accessible);
   }
 
   _renderPixelPrimitives(primitives, cw, ch, templates = [], pageBg = "#081b4d") {
@@ -782,8 +805,9 @@ export class PageRenderer {
   }
 
   _buildIndicator(tpl) {
+    const isMsgDisp = Boolean(tpl.options?.message_display);
     const root = document.createElement("section");
-    root.className = "pm-widget pm-indicator";
+    root.className = `pm-widget pm-indicator${isMsgDisp ? " pm-message-display" : ""}`;
     root.setAttribute("role", "status");
     root.setAttribute("aria-live", "polite");
     root.setAttribute("aria-label", tpl.name);
@@ -811,11 +835,19 @@ export class PageRenderer {
     label.className = "pm-indicator-label";
     const previewLabel =
       tpl.states?.find((s) => s.label && s.label.trim())?.label || tpl.name || tpl.id;
-    label.textContent = tpl.options?.visibility_text
-      ? (this.editMode ? previewLabel : "")
-      : "--";
+    if (tpl.options?.visibility_text) {
+      label.textContent = this.editMode ? previewLabel : "";
+    } else if (isMsgDisp && this.editMode) {
+      label.textContent = tpl.value_expression || tpl.name || "--";
+      root.classList.add("pm-edit-empty-msg");
+    } else {
+      label.textContent = "--";
+    }
 
-    body.append(led, label);
+    const plcAddrEl = document.createElement("span");
+    plcAddrEl.className = "pm-indicator-plc-addr hidden";
+
+    body.append(led, label, plcAddrEl);
 
     const cue = document.createElement("span");
     cue.className = "pm-a11y-cue";
@@ -841,7 +873,7 @@ export class PageRenderer {
       });
     }
 
-    return { root, refs: { led, label, cue } };
+    return { root, refs: { led, label, plcAddrEl, cue } };
   }
 
   _buildReadout(tpl) {
@@ -1403,7 +1435,11 @@ export class PageRenderer {
       }
 
       const data = templatesData[tplId];
-      if (!data && !(this.editMode && this.editorPreviewState?.templateId === tplId)) continue;
+      const hasPreview =
+        this.editMode &&
+        (this.editorPreviewState?.templateId === tplId ||
+          this.editorPreviewMessage?.templateId === tplId);
+      if (!data && !hasPreview) continue;
       let st = data?.state || null;
       const val = data?.value;
       const secVal = data?.secondary_value;
@@ -1453,11 +1489,55 @@ export class PageRenderer {
 
   _updateIndicator(root, refs, tpl, st, accessible) {
     const isVisText = Boolean(tpl?.options?.visibility_text);
-    const label = st && typeof st.label === "string" ? st.label : (isVisText ? "" : "OFF");
+    const isMsgDisp = Boolean(tpl?.options?.message_display);
+    let effSt = st;
+    let activeMsgId = null;
+    let plcAddress = "";
+
+    if (isMsgDisp) {
+      const previewMsgId =
+        this.editMode && this.editorPreviewMessage?.templateId === tpl.id
+          ? String(this.editorPreviewMessage.messageId)
+          : null;
+      activeMsgId =
+        previewMsgId ||
+        (st?.message_id !== undefined && st?.message_id !== null ? String(st.message_id) : null);
+
+      const proj = this.getProject ? this.getProject() : null;
+      if (activeMsgId && this.editMode && proj) {
+        const draftText = proj.messages?.[activeMsgId];
+        if (draftText !== undefined) {
+          const draftStyle = proj.message_styles?.[activeMsgId] || {};
+          effSt = {
+            ...(st || {}),
+            label: draftText,
+            message_id: activeMsgId,
+            fg: draftStyle.fg || st?.fg || "#f1f5f9",
+            bg: draftStyle.bg || st?.bg || "#0f172a",
+            blink: Boolean(st?.blink),
+          };
+        }
+        plcAddress = String(proj.message_addresses?.[activeMsgId] || "").trim();
+      } else {
+        plcAddress = String(
+          st?.plc_address || (activeMsgId && proj?.message_addresses?.[activeMsgId]) || ""
+        ).trim();
+      }
+    } else if (st?.plc_address) {
+      plcAddress = String(st.plc_address).trim();
+    }
+
+    const label =
+      effSt && typeof effSt.label === "string" ? effSt.label : (isVisText ? "" : "OFF");
     const isHiddenVisText =
-      isVisText && (!label.trim() || st?.fg === "transparent");
+      isVisText && (!label.trim() || effSt?.fg === "transparent");
 
     if (isHiddenVisText) {
+      if (refs.plcAddrEl) {
+        refs.plcAddrEl.textContent = "";
+        refs.plcAddrEl.classList.add("hidden");
+        refs.plcAddrEl.classList.remove("is-missing");
+      }
       if (this.editMode) {
         root.style.visibility = "visible";
         root.classList.add("pm-edit-ghost-vtxt");
@@ -1476,21 +1556,42 @@ export class PageRenderer {
       root.classList.remove("pm-edit-ghost-vtxt");
     }
 
-    const blink = Boolean(st?.blink);
-    refs.label.textContent = label;
+    // In Edit Mode, keep empty message_display slots identifiable & clickable
+    const isEmptyEditMsg = isMsgDisp && this.editMode && !activeMsgId && !label.trim();
+    root.classList.toggle("pm-edit-empty-msg", isEmptyEditMsg);
+
+    const blink = Boolean(effSt?.blink);
+    refs.label.textContent = isEmptyEditMsg
+      ? (tpl.value_expression || tpl.name || tpl.id)
+      : label;
     refs.cue.textContent = inferStatusCue(label, blink);
     root.classList.toggle("pm-blink", blink);
+
+    if (refs.plcAddrEl) {
+      if (plcAddress) {
+        refs.plcAddrEl.textContent = plcAddress;
+        refs.plcAddrEl.classList.remove("hidden", "is-missing");
+      } else if (isMsgDisp && this.editMode && activeMsgId) {
+        refs.plcAddrEl.textContent = "NO PLC ADDR";
+        refs.plcAddrEl.classList.remove("hidden");
+        refs.plcAddrEl.classList.add("is-missing");
+      } else {
+        refs.plcAddrEl.textContent = "";
+        refs.plcAddrEl.classList.add("hidden");
+        refs.plcAddrEl.classList.remove("is-missing");
+      }
+    }
 
     if (accessible) {
       root.style.backgroundColor = blink ? "#7f0000" : "#0a0a0a";
       root.style.color = blink ? "#ffffff" : "#ffeb3b";
       root.style.borderColor = blink ? "#ff3b30" : "#ffffff";
-      refs.led.style.backgroundColor = st?.bg || "#ffffff";
+      refs.led.style.backgroundColor = effSt?.bg || "#ffffff";
     } else {
-      root.style.backgroundColor = st?.bg || (isVisText ? "transparent" : "#334155");
-      root.style.color = st?.fg || "#f8fafc";
+      root.style.backgroundColor = effSt?.bg || (isVisText ? "transparent" : "#334155");
+      root.style.color = effSt?.fg || "#f8fafc";
       root.style.borderColor = isVisText ? "transparent" : "rgba(255,255,255,0.22)";
-      refs.led.style.backgroundColor = st?.fg || "#ffffff";
+      refs.led.style.backgroundColor = effSt?.fg || "#ffffff";
     }
   }
 

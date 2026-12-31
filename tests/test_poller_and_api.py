@@ -191,3 +191,100 @@ def _recv_until_alarm(ws, code: int, max_msgs: int = 10) -> dict:
         if msg.get("type") == "state_update" and any(a["code"] == code for a in msg.get("alarms", [])):
             return msg
     raise AssertionError(f"Did not observe active alarm code {code}")
+
+
+def test_message_display_plc_address_snapshot_and_project_save(tmp_path: Path):
+    proj_path = tmp_path / "alarm_project.json"
+    proj_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "metadata": {"name": "Alarm Screen Demo", "default_page_id": "page_32"},
+                "messages": {
+                    "10": "Master E-Stop Not Reset",
+                    "11": "Safety Mat Zone 3",
+                },
+                "message_styles": {
+                    "10": {"fg": "#f1f5f9", "bg": "#dc2626"},
+                    "11": {"fg": "#f1f5f9", "bg": "#dc2626"},
+                },
+                "message_addresses": {
+                    "10": "B353/223",
+                },
+                "alarms": [],
+                "pages": [
+                    {
+                        "id": "page_32",
+                        "number": 32,
+                        "title": "Alarm Screen",
+                        "layout_mode": "pixel",
+                        "templates": [
+                            {
+                                "id": "row_1",
+                                "type": "indicator",
+                                "name": "Alarm Row 1",
+                                "x": 4,
+                                "y": 20,
+                                "w": 592,
+                                "h": 16,
+                                "tags": ["N453:60"],
+                                "value_expression": "N453:60+10",
+                                "options": {"pixel_style": True, "message_display": True},
+                            },
+                            {
+                                "id": "row_2",
+                                "type": "indicator",
+                                "name": "Alarm Row 2",
+                                "x": 4,
+                                "y": 40,
+                                "w": 592,
+                                "h": 16,
+                                "tags": ["N453:61"],
+                                "value_expression": "N453:61+10",
+                                "options": {"pixel_style": True, "message_display": True},
+                            },
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "project_file": str(proj_path),
+                "database_path": str(tmp_path / "hmi.sqlite3"),
+                "polling": {"interval_ms": 80, "reconnect_delay_ms": 500},
+                "driver": {"type": "mock", "mock": {"simulate_process": False}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = create_app(config_path=cfg_path)
+    with TestClient(app) as client:
+        client.post("/api/mock/write", json={"address": "N453:60", "value": 0})
+        client.post("/api/mock/write", json={"address": "N453:61", "value": 1})
+
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()  # welcome
+            upd = _recv_until(ws, "state_update")
+            r1 = upd["templates"]["row_1"]["state"]
+            r2 = upd["templates"]["row_2"]["state"]
+            assert r1["label"] == "Master E-Stop Not Reset"
+            assert r1["message_id"] == "10"
+            assert r1["plc_address"] == "B353/223"
+            assert r2["label"] == "Safety Mat Zone 3"
+            assert r2["message_id"] == "11"
+            assert r2["plc_address"] is None
+
+        # Edit message_addresses via POST /api/project and confirm persistence
+        proj = client.get("/api/project").json()
+        proj["message_addresses"]["11"] = "i:012/4"
+        res = client.post("/api/project", json=proj)
+        assert res.status_code == 200
+        saved = client.get("/api/project").json()
+        assert saved["message_addresses"]["11"] == "I:012/4"
+

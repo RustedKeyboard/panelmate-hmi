@@ -492,6 +492,9 @@ mod integration_tests {
                     ]),
                 );
             }
+            if let Some(JsonValue::Object(ref mut addrs)) = root.get_mut("message_addresses") {
+                addrs.insert("999".to_string(), JsonValue::from("b353/223"));
+            }
         }
         let edited_json = proj.to_json_string();
 
@@ -529,6 +532,10 @@ mod integration_tests {
         assert_eq!(
             saved_proj.get("messages").unwrap().get_str("999"),
             Some("EDITED MSG TEXT")
+        );
+        assert_eq!(
+            saved_proj.get("message_addresses").unwrap().get_str("999"),
+            Some("B353/223")
         );
 
         std::thread::sleep(std::time::Duration::from_millis(80));

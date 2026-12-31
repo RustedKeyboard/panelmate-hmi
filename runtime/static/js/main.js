@@ -356,6 +356,7 @@ const renderer = new PageRenderer({
   gridEl: dom.hmiGrid,
   svgEl: dom.hmiPrimitivesSvg,
   overlaySvgEl: document.getElementById("hmi-overlay-svg"),
+  getProject: activeProject,
   onDiscreteAction: (templateId, action) => {
     if (action.type === "GOTO_PAGE" && action.target_page) {
       if (action.target_page === "__PREV_PAGE__") {

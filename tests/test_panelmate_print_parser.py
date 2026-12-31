@@ -268,3 +268,53 @@ def test_parse_indicator_controls_bar_calibration_target_word_and_nav_codes() ->
     assert btns[0].action is not None and btns[0].action.target_page == "__PREV_PAGE__"
     assert btns[1].action is not None and btns[1].action.target_page == "__OFFLINE__"
 
+
+def test_split_leading_plc_address_and_message_addresses_extraction() -> None:
+    import pytest
+    from converter.panelmate_report_parser import split_leading_plc_address
+    from converter.schema import ProjectSchema
+
+    assert split_leading_plc_address("B353/223 Station 1 Disable Relay Not Reset") == (
+        "B353/223",
+        "Station 1 Disable Relay Not Reset",
+    )
+    assert split_leading_plc_address("b3:0/7 - Emergency Stop Active") == (
+        "B3:0/7",
+        "Emergency Stop Active",
+    )
+    assert split_leading_plc_address("I:012/4: Safety Gate Open") == (
+        "I:012/4",
+        "Safety Gate Open",
+    )
+    assert split_leading_plc_address("BOT.T4:0.DN Timeout Fault") == (
+        "BOT.T4:0.DN",
+        "Timeout Fault",
+    )
+    assert split_leading_plc_address("Modes Alarm Master E-Stop") == (
+        None,
+        "Modes Alarm Master E-Stop",
+    )
+    assert split_leading_plc_address("NO/1 Valve Fault") == (None, "NO/1 Valve Fault")
+    assert split_leading_plc_address("IN: Auto Mode") == (None, "IN: Auto Mode")
+    assert split_leading_plc_address("ON/OFF Switch") == (None, "ON/OFF Switch")
+    assert split_leading_plc_address("B3:0/7") == (None, "B3:0/7")
+
+    report = """\
+                                                                                  Configuration Information
+   Configuration Name: ALARM_ADDR.PPS
+   Message Library
+      10 Screen  Normal        7       4 B353/223 Station 1 Disable Relay
+      11 Screen  Normal        7       4 Modes Alarm Master E-Stop
+   Template Data
+"""
+    proj = parse_report_text(report)
+    assert proj.messages["10"] == "Station 1 Disable Relay"
+    assert proj.message_addresses["10"] == "B353/223"
+    assert proj.messages["11"] == "Modes Alarm Master E-Stop"
+    assert "11" not in proj.message_addresses
+
+    # Transport-agnostic validator rejects raw IP addresses in message_addresses
+    with pytest.raises(ValueError):
+        ProjectSchema(message_addresses={"10": "192.168.1.10/bp/3"})
+
+

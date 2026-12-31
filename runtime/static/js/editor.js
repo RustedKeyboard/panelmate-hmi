@@ -99,9 +99,13 @@ export class HMIEditor {
     this.sessionPin = "";
     this.alarmTab = "alarms"; // "alarms" | "messages"
     this.msgSearch = "";
-    this.msgFilter = "all"; // "all" | "faults"
+    this.msgFilter = "all"; // "all" | "faults" | "has_addr" | "missing_addr"
     this.msgPage = 0;
     this.msgPageSize = 50;
+    this.sideMsgSearch = "";
+    this.sideMsgScope = "range"; // "range" | "all" | "missing_addr" | "has_addr"
+    this.sideMsgPage = 0;
+    this.sideMsgPageSize = 30;
 
     this._initToolbar();
     this._bindGlobalEvents();
@@ -221,10 +225,16 @@ export class HMIEditor {
 
     if (this.onReleaseHolds) this.onReleaseHolds();
     this.draftProject = deepClone(st.project);
+    if (!this.draftProject.messages) this.draftProject.messages = {};
+    if (!this.draftProject.message_styles) this.draftProject.message_styles = {};
+    if (!this.draftProject.message_addresses) this.draftProject.message_addresses = {};
     this.undoStack = [];
     this.dirty = false;
     this.active = true;
     this.selection = { kind: "page" };
+    this.sideMsgSearch = "";
+    this.sideMsgScope = "range";
+    this.sideMsgPage = 0;
 
     this.shellEl?.classList.add("edit-mode-active");
     this.toolbarEl?.classList.remove("hidden");
@@ -396,6 +406,10 @@ export class HMIEditor {
       for (const t of a.tags || []) tags.add(String(t).toUpperCase());
       for (const t of extractTagsFromExpr(a.expression)) tags.add(t);
     }
+    for (const addr of Object.values(this.draftProject.message_addresses || {})) {
+      const up = String(addr || "").trim().toUpperCase();
+      if (up) tags.add(up);
+    }
     for (const p of this.draftProject.pages || []) {
       for (const tpl of p.templates || []) {
         for (const t of tpl.tags || []) tags.add(String(t).toUpperCase());
@@ -434,6 +448,12 @@ export class HMIEditor {
     ) {
       this.renderer.setEditorPreviewState(null, null);
     }
+    if (
+      sel?.kind !== "template" ||
+      sel.id !== this.renderer.editorPreviewMessage?.templateId
+    ) {
+      this.renderer.setEditorPreviewMessage(null, null);
+    }
     this.selection = sel || { kind: "page" };
     this.renderInspector();
   }
@@ -470,6 +490,8 @@ export class HMIEditor {
   onPageChanged() {
     if (!this.active) return;
     this.renderer.setEditorPreviewState(null, null);
+    this.renderer.setEditorPreviewMessage(null, null);
+    this.sideMsgPage = 0;
     this.selection = { kind: "page" };
     this.renderer.setEditorSelection(this.selection);
     this.renderInspector();
@@ -481,6 +503,12 @@ export class HMIEditor {
       sel.id !== this.renderer.editorPreviewState?.templateId
     ) {
       this.renderer.setEditorPreviewState(null, null);
+    }
+    if (
+      sel?.kind !== "template" ||
+      sel.id !== this.renderer.editorPreviewMessage?.templateId
+    ) {
+      this.renderer.setEditorPreviewMessage(null, null);
     }
     this.selection = sel || { kind: "page" };
     this.renderer.setEditorSelection(this.selection);
@@ -838,9 +866,339 @@ export class HMIEditor {
     }
   }
 
+  _detectMessageOffset(expr) {
+    if (!expr) return null;
+    const m = String(expr).match(/\+\s*(\d+)\s*$/);
+    return m ? Number(m[1]) : null;
+  }
+
+  _getPageMessageDisplays(page) {
+    return (page?.templates || [])
+      .filter((t) => t.type === "indicator" && t.options?.message_display)
+      .slice()
+      .sort((a, b) => Number(a.y || 0) - Number(b.y || 0) || Number(a.x || 0) - Number(b.x || 0));
+  }
+
+  _getLiveMessageId(tplId) {
+    const st = this.getState().lastPayload?.templates?.[tplId]?.state;
+    if (st && st.message_id !== undefined && st.message_id !== null && String(st.message_id) !== "") {
+      return String(st.message_id);
+    }
+    return null;
+  }
+
+  _sortedMessageKeys() {
+    return Object.keys(this.draftProject?.messages || {}).sort((a, b) => {
+      const na = Number(a);
+      const nb = Number(b);
+      if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+      return a.localeCompare(b);
+    });
+  }
+
+  _setMessageAddress(msgKey, rawVal) {
+    if (!this.draftProject) return;
+    if (!this.draftProject.message_addresses) this.draftProject.message_addresses = {};
+    this._pushUndo();
+    const cleaned = String(rawVal || "").trim().toUpperCase();
+    if (cleaned) {
+      this.draftProject.message_addresses[msgKey] = cleaned;
+    } else {
+      delete this.draftProject.message_addresses[msgKey];
+    }
+    this._refreshTagDatalist();
+    this._rerenderCanvas();
+  }
+
+  _setMessageText(msgKey, rawVal) {
+    if (!this.draftProject) return;
+    if (!this.draftProject.messages) this.draftProject.messages = {};
+    this._pushUndo();
+    this.draftProject.messages[msgKey] = String(rawVal ?? "");
+    this._rerenderCanvas();
+  }
+
+  _renderInlineAlarmMessagesHtml(page, targetTpl = null) {
+    const msgDisplays = this._getPageMessageDisplays(page);
+    if (!targetTpl && msgDisplays.length === 0) return "";
+
+    if (!this.draftProject.messages) this.draftProject.messages = {};
+    if (!this.draftProject.message_addresses) this.draftProject.message_addresses = {};
+
+    const previewTpl = targetTpl || msgDisplays[0];
+    const previewTplId = previewTpl?.id || null;
+    const previewingMsgId =
+      previewTplId && this.renderer.editorPreviewMessage?.templateId === previewTplId
+        ? String(this.renderer.editorPreviewMessage.messageId)
+        : null;
+
+    // Detect base offset(s) from message_display expressions (e.g. N453:60+10 -> 10, N287:80+3200 -> 3200)
+    const offsetSource = targetTpl ? [targetTpl] : msgDisplays;
+    const offsets = Array.from(
+      new Set(
+        offsetSource
+          .map((t) => this._detectMessageOffset(t.value_expression))
+          .filter((n) => n !== null && !Number.isNaN(n))
+      )
+    ).sort((a, b) => a - b);
+    const minOffset = offsets.length > 0 ? offsets[0] : null;
+
+    // Part 1: Currently Active / Previewed Alarm(s)
+    let activeHtml = "";
+    if (targetTpl) {
+      const liveId = this._getLiveMessageId(targetTpl.id);
+      const focusedId = previewingMsgId || liveId;
+      if (focusedId && this.draftProject.messages[focusedId] !== undefined) {
+        const txt = this.draftProject.messages[focusedId] || "";
+        const addr = this.draftProject.message_addresses[focusedId] || "";
+        const modeTag = previewingMsgId ? "Preview" : "Live";
+        activeHtml = `
+          <div class="ed-state-card" style="border-color:#0284c7;">
+            <div class="ed-state-head">
+              <span><strong>Msg #${escapeHtml(focusedId)}</strong> (${modeTag})</span>
+              ${
+                previewingMsgId
+                  ? `<button type="button" class="ed-btn small" id="ed-side-clear-prev">Clear Preview</button>`
+                  : ""
+              }
+            </div>
+            <div class="ed-field">
+              <label for="ed-active-msg-txt">Alarm Message Text</label>
+              <input type="text" id="ed-active-msg-txt" data-active-msg-text="${escapeAttr(focusedId)}" value="${escapeAttr(txt)}" />
+            </div>
+            <div class="ed-field">
+              <label for="ed-active-msg-addr">PLC Address (Shown on Right)</label>
+              <input type="text" id="ed-active-msg-addr" list="editor-known-tags" data-active-msg-addr="${escapeAttr(focusedId)}" value="${escapeAttr(addr)}" placeholder="e.g. B353/223 or I:012/4" />
+            </div>
+          </div>
+        `;
+      } else {
+        activeHtml = `<div class="ed-hint">No active alarm message on this row right now. Select any alarm below to preview it on this row and edit its PLC address.</div>`;
+      }
+    } else {
+      const activeRows = [];
+      const seenIds = new Set();
+      for (const d of msgDisplays) {
+        const mid = this._getLiveMessageId(d.id);
+        if (mid && this.draftProject.messages[mid] !== undefined && !seenIds.has(mid)) {
+          seenIds.add(mid);
+          activeRows.push({ tpl: d, mid });
+        }
+      }
+      if (activeRows.length > 0) {
+        const cards = activeRows
+          .map(({ tpl, mid }) => {
+            const txt = this.draftProject.messages[mid] || "";
+            const addr = this.draftProject.message_addresses[mid] || "";
+            return `
+              <div class="ed-alarm-item" data-side-row-tpl="${escapeAttr(tpl.id)}">
+                <div class="ed-alarm-item-head" data-side-preview-msg="${escapeAttr(mid)}" data-side-preview-tpl="${escapeAttr(tpl.id)}" title="Click to select/preview">
+                  <span class="ed-alarm-item-id">#${escapeHtml(mid)}</span>
+                  <span class="ed-alarm-item-txt">${escapeHtml(txt)}</span>
+                </div>
+                <div class="ed-alarm-item-row">
+                  <input type="text" list="editor-known-tags" data-side-msg-addr="${escapeAttr(mid)}" data-side-preview-tpl="${escapeAttr(tpl.id)}" value="${escapeAttr(addr)}" placeholder="PLC address (e.g. B353/223)" />
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+        activeHtml = `
+          <div class="ed-hint" style="color:#93c5fd;font-weight:700;">Active Alarms on Screen (${activeRows.length})</div>
+          <div class="ed-alarm-list" style="max-height:170px;">${cards}</div>
+        `;
+      }
+    }
+
+    // Part 2: Searchable Alarm Messages list (auto-scoped to screen's base offset)
+    const allKeys = this._sortedMessageKeys();
+    const q = this.sideMsgSearch.trim().toLowerCase();
+    const effectiveScope = minOffset === null && this.sideMsgScope === "range" ? "all" : this.sideMsgScope;
+
+    const filtered = allKeys.filter((k) => {
+      const txt = String(this.draftProject.messages[k] || "");
+      const addr = String(this.draftProject.message_addresses[k] || "");
+      const st = this.draftProject.message_styles?.[k] || {};
+      const numK = Number(k);
+
+      if (effectiveScope === "range" && minOffset !== null) {
+        if (Number.isNaN(numK) || numK < minOffset) return false;
+      } else if (effectiveScope === "has_addr") {
+        if (!addr) return false;
+      } else if (effectiveScope === "missing_addr") {
+        const isRed = (st.bg || "").toLowerCase() === "#dc2626" || /alarm|fault|stop|overtravel/i.test(txt);
+        if (addr || (!isRed && (minOffset === null || Number.isNaN(numK) || numK < minOffset))) {
+          return false;
+        }
+      }
+
+      if (!q) return true;
+      return k.toLowerCase().includes(q) || txt.toLowerCase().includes(q) || addr.toLowerCase().includes(q);
+    });
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / this.sideMsgPageSize));
+    if (this.sideMsgPage >= totalPages) this.sideMsgPage = totalPages - 1;
+    const start = this.sideMsgPage * this.sideMsgPageSize;
+    const slice = filtered.slice(start, start + this.sideMsgPageSize);
+
+    const listItems = slice
+      .map((k) => {
+        const txt = this.draftProject.messages[k] || "";
+        const addr = this.draftProject.message_addresses[k] || "";
+        const isPrev = previewingMsgId === k;
+        return `
+          <div class="ed-alarm-item${isPrev ? " is-previewing" : ""}">
+            <div class="ed-alarm-item-head" data-side-preview-msg="${escapeAttr(k)}" data-side-preview-tpl="${escapeAttr(previewTplId || "")}" title="Click to preview on alarm row">
+              <span class="ed-alarm-item-id">#${escapeHtml(k)}</span>
+              <span class="ed-alarm-item-txt">${escapeHtml(txt || "(empty)")}</span>
+            </div>
+            <div class="ed-alarm-item-row">
+              <input type="text" list="editor-known-tags" data-side-msg-addr="${escapeAttr(k)}" data-side-preview-tpl="${escapeAttr(previewTplId || "")}" value="${escapeAttr(addr)}" placeholder="PLC address (right side)" />
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="ed-section">
+        <div class="ed-section-title">
+          <span>${targetTpl ? "Alarm Message &amp; PLC Address" : "Screen Alarms &amp; PLC Addresses"}</span>
+          <button type="button" class="ed-btn small accent" id="ed-side-open-msgs">Full Table</button>
+        </div>
+        ${activeHtml}
+        <div class="ed-field">
+          <label for="ed-side-msg-search">Edit PLC Address by Alarm (${filtered.length} matching)</label>
+          <input type="text" id="ed-side-msg-search" value="${escapeAttr(this.sideMsgSearch)}" placeholder="Search #, text, or PLC addr..." />
+        </div>
+        <div class="ed-field">
+          <select id="ed-side-msg-scope">
+            ${
+              minOffset !== null
+                ? `<option value="range"${effectiveScope === "range" ? " selected" : ""}>Screen Range (#${minOffset}+)</option>`
+                : ""
+            }
+            <option value="all"${effectiveScope === "all" ? " selected" : ""}>All Messages (${allKeys.length})</option>
+            <option value="has_addr"${effectiveScope === "has_addr" ? " selected" : ""}>Has PLC Address</option>
+            <option value="missing_addr"${effectiveScope === "missing_addr" ? " selected" : ""}>Missing PLC Address</option>
+          </select>
+        </div>
+        <div class="ed-alarm-list">
+          ${listItems || `<div class="ed-hint">No matching messages in this filter.</div>`}
+        </div>
+        ${
+          totalPages > 1
+            ? `<div class="ed-pager" style="font-size:0.68rem;">
+                 <button type="button" class="ed-btn small" id="ed-side-msg-prev"${this.sideMsgPage === 0 ? " disabled" : ""}>&larr;</button>
+                 <span>${this.sideMsgPage + 1} / ${totalPages}</span>
+                 <button type="button" class="ed-btn small" id="ed-side-msg-next"${this.sideMsgPage >= totalPages - 1 ? " disabled" : ""}>&rarr;</button>
+               </div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  _bindInlineAlarmMessagesEvents(page, targetTpl = null) {
+    const s = this.sidebarEl;
+    if (!s) return;
+
+    s.querySelector("#ed-side-open-msgs")?.addEventListener("click", () => {
+      this.openAlarmsModal("messages");
+    });
+
+    s.querySelector("#ed-side-clear-prev")?.addEventListener("click", () => {
+      this.renderer.setEditorPreviewMessage(null, null);
+      this._rerenderCanvas();
+      this.renderInspector();
+    });
+
+    s.querySelectorAll("[data-active-msg-text]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        this._setMessageText(inp.dataset.activeMsgText, inp.value);
+      });
+    });
+
+    s.querySelectorAll("[data-active-msg-addr]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const cleaned = inp.value.trim().toUpperCase();
+        inp.value = cleaned;
+        this._setMessageAddress(inp.dataset.activeMsgAddr, cleaned);
+        // Keep matching row input in the list below synced without losing focus
+        const matching = s.querySelector(`[data-side-msg-addr="${CSS.escape(inp.dataset.activeMsgAddr)}"]`);
+        if (matching && matching !== inp) matching.value = cleaned;
+      });
+    });
+
+    const searchEl = s.querySelector("#ed-side-msg-search");
+    searchEl?.addEventListener("input", () => {
+      this.sideMsgSearch = searchEl.value;
+      this.sideMsgPage = 0;
+      const pos = searchEl.selectionStart;
+      this.renderInspector();
+      const next = this.sidebarEl.querySelector("#ed-side-msg-search");
+      if (next) {
+        next.focus();
+        try {
+          next.setSelectionRange(pos, pos);
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    s.querySelector("#ed-side-msg-scope")?.addEventListener("change", (e) => {
+      this.sideMsgScope = e.target.value;
+      this.sideMsgPage = 0;
+      this.renderInspector();
+    });
+
+    s.querySelector("#ed-side-msg-prev")?.addEventListener("click", () => {
+      this.sideMsgPage = Math.max(0, this.sideMsgPage - 1);
+      this.renderInspector();
+    });
+
+    s.querySelector("#ed-side-msg-next")?.addEventListener("click", () => {
+      this.sideMsgPage += 1;
+      this.renderInspector();
+    });
+
+    s.querySelectorAll("[data-side-preview-msg]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const mid = el.dataset.sidePreviewMsg;
+        const tplId = el.dataset.sidePreviewTpl || targetTpl?.id || this._getPageMessageDisplays(page)[0]?.id;
+        if (!tplId || !mid) return;
+        this.renderer.setEditorPreviewMessage(tplId, mid);
+        this._rerenderCanvas();
+        this.renderInspector();
+      });
+    });
+
+    s.querySelectorAll("[data-side-msg-addr]").forEach((inp) => {
+      inp.addEventListener("focus", () => {
+        const mid = inp.dataset.sideMsgAddr;
+        const tplId = inp.dataset.sidePreviewTpl || targetTpl?.id || this._getPageMessageDisplays(page)[0]?.id;
+        if (tplId && mid) {
+          this.renderer.setEditorPreviewMessage(tplId, mid);
+          this._rerenderCanvas();
+        }
+      });
+      inp.addEventListener("change", () => {
+        const mid = inp.dataset.sideMsgAddr;
+        const cleaned = inp.value.trim().toUpperCase();
+        inp.value = cleaned;
+        this._setMessageAddress(mid, cleaned);
+        const activeInp = s.querySelector(`[data-active-msg-addr="${CSS.escape(mid)}"]`);
+        if (activeInp && activeInp !== inp) activeInp.value = cleaned;
+      });
+    });
+  }
+
   _renderPageInspectorHtml(page) {
     const isDefault = this.draftProject.metadata?.default_page_id === page.id;
+    const alarmsSectionHtml = this._renderInlineAlarmMessagesHtml(page, null);
     return `
+      ${alarmsSectionHtml}
       <div class="ed-section">
         <div class="ed-section-title"><span>Page Settings &amp; Colors</span></div>
         <div class="ed-field">
@@ -883,6 +1241,7 @@ export class HMIEditor {
   }
 
   _bindPageInspectorEvents(page) {
+    this._bindInlineAlarmMessagesEvents(page, null);
     const s = this.sidebarEl;
     s.querySelector("#ed-pg-title")?.addEventListener("change", (e) => {
       this._pushUndo();
@@ -1326,6 +1685,7 @@ export class HMIEditor {
       </div>
       ${actionHtml}
       ${tagsHtml}
+      ${tpl.type === "indicator" && opts.message_display ? this._renderInlineAlarmMessagesHtml(page, tpl) : ""}
       <div class="ed-section">
         <div class="ed-section-title">
           <span>States &amp; Colors (${(tpl.states || []).length})</span>
@@ -1347,6 +1707,9 @@ export class HMIEditor {
     const s = this.sidebarEl;
     if (!tpl.options) tpl.options = {};
     if (!Array.isArray(tpl.states)) tpl.states = [];
+    if (tpl.type === "indicator" && tpl.options.message_display) {
+      this._bindInlineAlarmMessagesEvents(page, tpl);
+    }
 
     s.querySelector("#ed-btn-dup")?.addEventListener("click", () => this.duplicateSelected());
     s.querySelector("#ed-btn-del")?.addEventListener("click", () => this.deleteSelected());
@@ -1458,6 +1821,7 @@ export class HMIEditor {
       tpl.options.visibility_text = e.target.value === "visibility_text";
       tpl.options.message_display = e.target.value === "message_display";
       this._rerenderCanvas();
+      this.renderInspector();
     });
     s.querySelector("#ed-ro-style")?.addEventListener("change", (e) => {
       this._pushUndo();
@@ -1668,6 +2032,9 @@ export class HMIEditor {
 
   closeAlarmsModal() {
     this.alarmsModalEl?.classList.add("hidden");
+    if (this.active) {
+      this.renderInspector();
+    }
   }
 
   renderAlarmsModal() {
@@ -1675,6 +2042,7 @@ export class HMIEditor {
     if (!Array.isArray(this.draftProject.alarms)) this.draftProject.alarms = [];
     if (!this.draftProject.messages) this.draftProject.messages = {};
     if (!this.draftProject.message_styles) this.draftProject.message_styles = {};
+    if (!this.draftProject.message_addresses) this.draftProject.message_addresses = {};
 
     const nAlarms = this.draftProject.alarms.length;
     const nMsgs = Object.keys(this.draftProject.messages).length;
@@ -1720,21 +2088,22 @@ export class HMIEditor {
       `;
     } else {
       const q = this.msgSearch.trim().toLowerCase();
-      const allKeys = Object.keys(this.draftProject.messages).sort((a, b) => {
-        const na = Number(a);
-        const nb = Number(b);
-        if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
-        return a.localeCompare(b);
-      });
+      const allKeys = this._sortedMessageKeys();
       const filtered = allKeys.filter((k) => {
         const txt = String(this.draftProject.messages[k] || "");
+        const addr = String(this.draftProject.message_addresses[k] || "");
         const st = this.draftProject.message_styles[k] || {};
-        if (this.msgFilter === "faults") {
-          const isRed = (st.bg || "").toLowerCase() === "#dc2626" || /alarm|fault|stop|overtravel/i.test(txt);
-          if (!isRed) return false;
-        }
+        const isRed = (st.bg || "").toLowerCase() === "#dc2626" || /alarm|fault|stop|overtravel/i.test(txt);
+        if (this.msgFilter === "faults" && !isRed) return false;
+        if (this.msgFilter === "has_addr" && !addr) return false;
+        if (this.msgFilter === "missing_addr" && (!isRed || addr)) return false;
         if (!q) return true;
-        return k.toLowerCase().includes(q) || txt.toLowerCase().includes(q) || (st.bg || "").toLowerCase().includes(q);
+        return (
+          k.toLowerCase().includes(q) ||
+          txt.toLowerCase().includes(q) ||
+          addr.toLowerCase().includes(q) ||
+          (st.bg || "").toLowerCase().includes(q)
+        );
       });
 
       const totalPages = Math.max(1, Math.ceil(filtered.length / this.msgPageSize));
@@ -1745,29 +2114,34 @@ export class HMIEditor {
       const rows = slice
         .map((k) => {
           const txt = this.draftProject.messages[k] || "";
+          const addr = this.draftProject.message_addresses[k] || "";
           const st = this.draftProject.message_styles[k] || { bg: "#0f172a", fg: "#f1f5f9" };
           const bg = normalizeHex(st.bg, "#0f172a");
           const fg = normalizeHex(st.fg, "#f1f5f9");
           return `
             <tr>
-              <td style="width:70px;font-family:var(--font-mono);color:#93c5fd;">${escapeHtml(k)}</td>
+              <td style="width:62px;font-family:var(--font-mono);color:#93c5fd;">${escapeHtml(k)}</td>
               <td><input type="text" data-msg-text="${escapeAttr(k)}" value="${escapeAttr(txt)}" /></td>
-              <td style="width:110px">
+              <td style="width:130px"><input type="text" list="editor-known-tags" data-msg-addr="${escapeAttr(k)}" value="${escapeAttr(addr)}" placeholder="e.g. B353/223" /></td>
+              <td style="width:102px">
                 <div class="ed-color-row">
                   <input type="color" data-msg-bg="${escapeAttr(k)}" value="${bg}" />
                   <span style="font-family:var(--font-mono);font-size:0.68rem;">${escapeHtml(bg)}</span>
                 </div>
               </td>
-              <td style="width:110px">
+              <td style="width:102px">
                 <div class="ed-color-row">
                   <input type="color" data-msg-fg="${escapeAttr(k)}" value="${fg}" />
                   <span style="font-family:var(--font-mono);font-size:0.68rem;">${escapeHtml(fg)}</span>
                 </div>
               </td>
-              <td style="width:170px">
-                <span class="ed-msg-preview" style="background:${bg};color:${fg}">${escapeHtml(txt.slice(0, 26) || "(empty)")}</span>
+              <td style="width:215px">
+                <span class="ed-msg-preview" style="background:${bg};color:${fg}" data-msg-preview="${escapeAttr(k)}">
+                  <span class="ed-msg-preview-txt">${escapeHtml(txt || "(empty)")}</span>
+                  ${addr ? `<span class="ed-msg-preview-addr">${escapeHtml(addr)}</span>` : ""}
+                </span>
               </td>
-              <td style="width:46px">
+              <td style="width:42px">
                 <button type="button" class="ed-btn small danger" data-msg-del="${escapeAttr(k)}">&times;</button>
               </td>
             </tr>`;
@@ -1777,10 +2151,12 @@ export class HMIEditor {
       bodyHtml = `
         <div class="ed-actions-row" style="justify-content:space-between;">
           <div class="ed-actions-row">
-            <input type="text" id="ed-msg-search" value="${escapeAttr(this.msgSearch)}" placeholder="Search ID, text (e.g. ALARM), or #hex..." style="width:260px;background:#080f1e;color:#f8fafc;border:1px solid #475569;border-radius:3px;padding:5px 8px;font-family:var(--font-mono);font-size:0.75rem;" />
+            <input type="text" id="ed-msg-search" value="${escapeAttr(this.msgSearch)}" placeholder="Search ID, text, PLC addr (e.g. B353), or #hex..." style="width:290px;background:#080f1e;color:#f8fafc;border:1px solid #475569;border-radius:3px;padding:5px 8px;font-family:var(--font-mono);font-size:0.75rem;" />
             <select id="ed-msg-filter" class="ed-select-inline">
               <option value="all"${this.msgFilter === "all" ? " selected" : ""}>All Messages (${allKeys.length})</option>
               <option value="faults"${this.msgFilter === "faults" ? " selected" : ""}>Red / Fault / Alarm Messages</option>
+              <option value="has_addr"${this.msgFilter === "has_addr" ? " selected" : ""}>Has PLC Address</option>
+              <option value="missing_addr"${this.msgFilter === "missing_addr" ? " selected" : ""}>Faults Missing PLC Address</option>
             </select>
           </div>
           <div class="ed-actions-row">
@@ -1799,9 +2175,9 @@ export class HMIEditor {
         <div class="ed-table-wrap">
           <table class="ed-table">
             <thead>
-              <tr><th>Msg #</th><th>Message Text</th><th>BG Color</th><th>FG Color</th><th>Preview</th><th></th></tr>
+              <tr><th>Msg #</th><th>Message Text</th><th>PLC Address</th><th>BG Color</th><th>FG Color</th><th>Alarm Row Preview</th><th></th></tr>
             </thead>
-            <tbody>${rows || `<tr><td colspan="6" style="padding:14px;color:#94a3b8;">No matching messages.</td></tr>`}</tbody>
+            <tbody>${rows || `<tr><td colspan="7" style="padding:14px;color:#94a3b8;">No matching messages.</td></tr>`}</tbody>
           </table>
         </div>
       `;
@@ -1893,6 +2269,14 @@ export class HMIEditor {
         });
       });
     } else {
+      const updateRowPreview = (k) => {
+        const prevEl = m.querySelector(`[data-msg-preview="${CSS.escape(k)}"]`);
+        if (!prevEl) return;
+        const txt = this.draftProject.messages[k] || "";
+        const addr = this.draftProject.message_addresses[k] || "";
+        prevEl.innerHTML = `<span class="ed-msg-preview-txt">${escapeHtml(txt || "(empty)")}</span>${addr ? `<span class="ed-msg-preview-addr">${escapeHtml(addr)}</span>` : ""}`;
+      };
+
       const searchEl = m.querySelector("#ed-msg-search");
       searchEl?.addEventListener("input", () => {
         this.msgSearch = searchEl.value;
@@ -1947,8 +2331,17 @@ export class HMIEditor {
       m.querySelectorAll("[data-msg-text]").forEach((inp) => {
         inp.addEventListener("change", () => {
           const k = inp.dataset.msgText;
-          this._pushUndo();
-          this.draftProject.messages[k] = inp.value;
+          this._setMessageText(k, inp.value);
+          updateRowPreview(k);
+        });
+      });
+      m.querySelectorAll("[data-msg-addr]").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          const k = inp.dataset.msgAddr;
+          const cleaned = inp.value.trim().toUpperCase();
+          inp.value = cleaned;
+          this._setMessageAddress(k, cleaned);
+          updateRowPreview(k);
         });
       });
       m.querySelectorAll("[data-msg-bg]").forEach((inp) => {
@@ -1960,6 +2353,7 @@ export class HMIEditor {
           } else {
             this.draftProject.message_styles[k].bg = inp.value;
           }
+          this._rerenderCanvas();
           this.renderAlarmsModal();
         });
       });
@@ -1972,6 +2366,7 @@ export class HMIEditor {
           } else {
             this.draftProject.message_styles[k].fg = inp.value;
           }
+          this._rerenderCanvas();
           this.renderAlarmsModal();
         });
       });
@@ -1981,7 +2376,9 @@ export class HMIEditor {
           this._pushUndo();
           delete this.draftProject.messages[k];
           delete this.draftProject.message_styles[k];
+          delete this.draftProject.message_addresses[k];
           this._syncToolbarState();
+          this._rerenderCanvas();
           this.renderAlarmsModal();
         });
       });
@@ -2007,6 +2404,7 @@ export class HMIEditor {
       this.dirty = false;
       this.undoStack = [];
       this.renderer.setEditorPreviewState(null, null);
+      this.renderer.setEditorPreviewMessage(null, null);
       if (this.onProjectCommitted) {
         this.onProjectCommitted(deepClone(this.draftProject), Boolean(data.has_project_backup));
       }
@@ -2037,9 +2435,11 @@ export class HMIEditor {
       if (projRes.ok) {
         const restored = await projRes.json();
         this.draftProject = deepClone(restored);
+        if (!this.draftProject.message_addresses) this.draftProject.message_addresses = {};
         this.undoStack = [];
         this.dirty = false;
         this.renderer.setEditorPreviewState(null, null);
+        this.renderer.setEditorPreviewMessage(null, null);
         this.selection = { kind: "page" };
         if (this.onProjectCommitted) {
           this.onProjectCommitted(restored, Boolean(data.has_project_backup));

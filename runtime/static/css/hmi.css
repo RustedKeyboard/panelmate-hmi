@@ -571,17 +571,73 @@ html[data-mode="accessible"] .hmi-canvas {
 .pixel-widget .pm-indicator-body {
   width: 100%;
   height: 100%;
-  padding: 0 3px;
-  gap: 0;
+  padding: 0 4px;
+  gap: 6px;
   align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .pixel-widget .pm-indicator-label,
 .pixel-widget.widget-indicator .indicator-label {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: clamp(8px, 1.4vh, 13px) !important;
   line-height: 1.05 !important;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.pm-indicator-plc-addr {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: right;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.28);
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+  color: inherit;
+}
+.pixel-widget .pm-indicator-plc-addr {
+  font-size: clamp(7.5px, 1.3vh, 12px) !important;
+  line-height: 1.05 !important;
+  padding: 0 4px;
+}
+html[data-mode="accessible"] .pm-indicator-plc-addr {
+  background: #000000;
+  color: #00e5ff;
+  border: 1px solid #00e5ff;
+}
+html[data-mode="accessible"] .pixel-widget.pm-message-display {
+  border-width: 1px !important;
+  flex-direction: row !important;
+  align-items: center !important;
+}
+html[data-mode="accessible"] .pixel-widget.pm-message-display .pm-a11y-cue {
+  display: none !important;
+}
+html[data-mode="accessible"] .pixel-widget.pm-message-display .pm-indicator-plc-addr {
+  padding: 0 4px;
+  line-height: 1 !important;
+}
+.pm-indicator-plc-addr.is-missing {
+  opacity: 0.78;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px dashed rgba(250, 204, 21, 0.75);
+  color: #fde68a;
+  font-size: clamp(6.5px, 1.05vh, 10px) !important;
+}
+.hmi-canvas.is-edit-mode .pm-edit-empty-msg {
+  border: 1px dashed rgba(148, 163, 184, 0.55) !important;
+}
+.hmi-canvas.is-edit-mode .pm-edit-empty-msg .pm-indicator-label {
+  opacity: 0.65;
+  font-style: italic;
 }
 .pixel-widget.pm-control-button,
 .pixel-widget.widget-control_button {
@@ -2254,16 +2310,98 @@ body:has(.hmi-shell.edit-mode-active) .toast-region {
   font-size: 0.73rem;
 }
 .ed-msg-preview {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 3px 7px;
   border-radius: 3px;
   font-family: var(--font-mono);
   font-size: 0.7rem;
   font-weight: 700;
-  max-width: 160px;
+  width: 100%;
+  max-width: 210px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.ed-msg-preview-txt {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ed-msg-preview-addr {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.3);
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
+}
+.ed-alarm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.ed-alarm-item {
+  background: #0b1426;
+  border: 1px solid #2a3b5c;
+  border-radius: 4px;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ed-alarm-item.is-previewing {
+  border-color: #facc15;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.45);
+}
+.ed-alarm-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.ed-alarm-item-id {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: #93c5fd;
+  flex: 0 0 auto;
+}
+.ed-alarm-item-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e2e8f0;
+}
+.ed-alarm-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ed-alarm-item-row input[type="text"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: #080f1e;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.ed-alarm-item-row input[type="text"]:focus {
+  border-color: #38bdf8;
+  outline: none;
 }
 .ed-pager {
   display: flex;

@@ -238,6 +238,7 @@ pub struct ProjectSchema {
     pub metadata: ProjectMetadata,
     pub messages: BTreeMap<String, String>,
     pub message_styles: BTreeMap<String, BTreeMap<String, String>>,
+    pub message_addresses: BTreeMap<String, String>,
     pub alarms: Vec<AlarmDef>,
     pub pages: Vec<PageDef>,
 }
@@ -249,6 +250,7 @@ impl Default for ProjectSchema {
             metadata: ProjectMetadata::default(),
             messages: BTreeMap::new(),
             message_styles: BTreeMap::new(),
+            message_addresses: BTreeMap::new(),
             alarms: Vec::new(),
             pages: Vec::new(),
         }
@@ -318,6 +320,15 @@ impl ProjectSchema {
                 Some(valid.to_uppercase())
             };
         }
+
+        let mut cleaned_msg_addrs = BTreeMap::new();
+        for (mid, raw) in &self.message_addresses {
+            let valid = validate_transport_agnostic_address(raw)?;
+            if !valid.is_empty() {
+                cleaned_msg_addrs.insert(mid.clone(), valid.to_uppercase());
+            }
+        }
+        self.message_addresses = cleaned_msg_addrs;
 
         for alarm in &mut self.alarms {
             let _ = validate_transport_agnostic_address(&alarm.expression)?;
@@ -418,6 +429,11 @@ impl ProjectSchema {
             styles_obj.insert(k.clone(), JsonValue::Object(inner));
         }
 
+        let mut addrs_obj = BTreeMap::new();
+        for (k, v) in &self.message_addresses {
+            addrs_obj.insert(k.clone(), JsonValue::from(v.as_str()));
+        }
+
         let alarms_arr: Vec<JsonValue> = self
             .alarms
             .iter()
@@ -441,6 +457,7 @@ impl ProjectSchema {
             ("metadata", meta),
             ("messages", JsonValue::Object(msgs_obj)),
             ("message_styles", JsonValue::Object(styles_obj)),
+            ("message_addresses", JsonValue::Object(addrs_obj)),
             ("alarms", JsonValue::Array(alarms_arr)),
             ("pages", JsonValue::Array(pages_arr)),
         ])
@@ -494,6 +511,16 @@ impl ProjectSchema {
                         }
                     }
                     proj.message_styles.insert(k.clone(), m);
+                }
+            }
+        }
+        if let Some(addrs) = v.get("message_addresses").and_then(|x| x.as_object()) {
+            for (k, av) in addrs {
+                if let Some(s) = av.as_str() {
+                    let valid = validate_transport_agnostic_address(s)?;
+                    if !valid.is_empty() {
+                        proj.message_addresses.insert(k.clone(), valid.to_uppercase());
+                    }
                 }
             }
         }
@@ -871,5 +898,30 @@ mod tests {
         // Reject raw IP / OPC topic prefixes
         proj.alarms[0].expression = "[Line4]N7:0 == 1".to_string();
         assert!(proj.sync_extracted_tags().is_err());
+    }
+
+    #[test]
+    fn message_addresses_round_trip_validate_and_stay_out_of_polled_tags() {
+        let mut proj = ProjectSchema::default();
+        proj.messages.insert("10".to_string(), "E-Stop Not Reset".to_string());
+        proj.message_addresses.insert("10".to_string(), " b353/223 ".to_string());
+        proj.message_addresses.insert("11".to_string(), "   ".to_string());
+
+        proj.sync_extracted_tags().unwrap();
+        assert_eq!(proj.message_addresses.get("10").map(String::as_str), Some("B353/223"));
+        assert!(!proj.message_addresses.contains_key("11"));
+        // Display-only alarm addresses must NOT bloat polled unique_tags()
+        assert!(!proj.unique_tags().iter().any(|t| t == "B353/223"));
+
+        let round_trip = ProjectSchema::from_json(&proj.to_json()).unwrap();
+        assert_eq!(
+            round_trip.message_addresses.get("10").map(String::as_str),
+            Some("B353/223")
+        );
+
+        // Reject IP / OPC transport strings in message_addresses
+        let mut bad = proj.clone();
+        bad.message_addresses.insert("12".to_string(), "192.168.1.10/bp/3".to_string());
+        assert!(bad.sync_extracted_tags().is_err());
     }
 }

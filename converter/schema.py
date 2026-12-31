@@ -147,8 +147,19 @@ class ProjectSchema(BaseModel):
     metadata: ProjectMetadata = Field(default_factory=ProjectMetadata)
     messages: dict[str, str] = Field(default_factory=dict)
     message_styles: dict[str, dict[str, str]] = Field(default_factory=dict)
+    message_addresses: dict[str, str] = Field(default_factory=dict)
     alarms: list[AlarmDef] = Field(default_factory=list)
     pages: list[PageDef] = Field(default_factory=list)
+
+    @field_validator("message_addresses")
+    @classmethod
+    def check_message_addresses(cls, addrs: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for k, raw in addrs.items():
+            val = _validate_transport_agnostic_address(raw)
+            if val:
+                cleaned[str(k)] = val.upper()
+        return cleaned
 
     def get_page(self, page_id: str) -> PageDef | None:
         for p in self.pages:

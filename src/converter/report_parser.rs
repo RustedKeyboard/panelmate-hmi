@@ -720,6 +720,137 @@ fn parse_message_lib_row(raw: &str) -> Option<(String, i32, i32, String)> {
     Some((mid, fg, bg, msg_text))
 }
 
+/// Parse an Allen-Bradley PLC-5 / SLC-500 address starting at byte 0 of `s` and return its length.
+/// Supports `I:012/4`, `O:013/5`, `B353/223`, `B3:0/7`, `N7:10/0`, `T4:0.DN`, `F8:2`.
+fn match_plc_addr_body(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let lead = bytes[0].to_ascii_uppercase();
+    let is_io = matches!(lead, b'I' | b'O');
+    if !is_io && !matches!(lead, b'B' | b'N' | b'F' | b'S' | b'T' | b'C') {
+        return None;
+    }
+    let mut pos = 1;
+    let file_digits_start = pos;
+    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+        pos += 1;
+    }
+    if !is_io && pos == file_digits_start {
+        return None;
+    }
+    if pos >= bytes.len() {
+        return None;
+    }
+    if bytes[pos] == b':' {
+        pos += 1;
+        let word_start = pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos == word_start {
+            return None;
+        }
+        // Optional .DN / .EN / .ACC / .PRE subelement
+        if pos < bytes.len() && bytes[pos] == b'.' {
+            let sub_start = pos + 1;
+            let mut sub_end = sub_start;
+            while sub_end < bytes.len() && bytes[sub_end].is_ascii_alphabetic() {
+                sub_end += 1;
+            }
+            if sub_end > sub_start {
+                pos = sub_end;
+            }
+        }
+        // Optional /bit
+        if pos < bytes.len() && bytes[pos] == b'/' {
+            let bit_start = pos + 1;
+            let mut bit_end = bit_start;
+            while bit_end < bytes.len() && bytes[bit_end].is_ascii_digit() {
+                bit_end += 1;
+            }
+            if bit_end > bit_start {
+                pos = bit_end;
+            }
+        }
+        Some(pos)
+    } else if !is_io && bytes[pos] == b'/' {
+        pos += 1;
+        let bit_start = pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos == bit_start {
+            return None;
+        }
+        Some(pos)
+    } else {
+        None
+    }
+}
+
+/// Extract an optional leading PLC address (with optional `ALIAS.` prefix) from a
+/// PanelMate Message Library text entry.
+///
+/// Example: `"B353/223 Station 1 Disable Relay"` -> `Some(("B353/223", "Station 1 Disable Relay"))`.
+pub fn split_leading_plc_address(raw: &str) -> Option<(String, String)> {
+    let s = raw.trim_start();
+    if s.is_empty() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut addr_end: Option<usize> = None;
+
+    // 1. Try optional ALIAS. prefix (e.g. BOT.B450/7)
+    let mut alias_len = 0;
+    while alias_len < bytes.len()
+        && (bytes[alias_len].is_ascii_alphanumeric() || bytes[alias_len] == b'_')
+    {
+        alias_len += 1;
+    }
+    if alias_len > 0 && alias_len + 1 < bytes.len() && bytes[alias_len] == b'.' {
+        if let Some(body_len) = match_plc_addr_body(&s[alias_len + 1..]) {
+            addr_end = Some(alias_len + 1 + body_len);
+        }
+    }
+
+    // 2. Fallback to unaliased PLC address
+    if addr_end.is_none() {
+        addr_end = match_plc_addr_body(s);
+    }
+
+    let end = addr_end?;
+    let after = &s[end..];
+    let after_bytes = after.as_bytes();
+    if after_bytes.is_empty() {
+        return None;
+    }
+
+    // Separator: whitespace+ (optionally followed by '-'|':' + whitespace+), or '-'|':' + whitespace+
+    let rest = if after_bytes[0].is_ascii_whitespace() {
+        let t = after.trim_start();
+        let tb = t.as_bytes();
+        if tb.len() >= 2 && (tb[0] == b'-' || tb[0] == b':') && tb[1].is_ascii_whitespace() {
+            t[1..].trim()
+        } else {
+            t.trim()
+        }
+    } else if after_bytes.len() >= 2
+        && (after_bytes[0] == b'-' || after_bytes[0] == b':')
+        && after_bytes[1].is_ascii_whitespace()
+    {
+        after[1..].trim()
+    } else {
+        return None;
+    };
+
+    if rest.is_empty() {
+        return None;
+    }
+    Some((s[..end].to_ascii_uppercase(), rest.to_string()))
+}
+
 fn parse_all_ints(raw: &str, expected: usize) -> Option<Vec<i32>> {
     let tokens: Vec<&str> = raw.split_whitespace().collect();
     if tokens.len() != expected {
@@ -1014,6 +1145,16 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
         }
 
         i += 1;
+    }
+
+    // Post-process completed Message Library entries to move leading PLC addresses
+    // (e.g. "B353/223 Station 1...") into message_addresses for right-side display.
+    let mut message_addresses: BTreeMap<String, String> = BTreeMap::new();
+    for (mid, raw_msg) in messages.iter_mut() {
+        if let Some((addr, clean_text)) = split_leading_plc_address(raw_msg) {
+            *raw_msg = clean_text;
+            message_addresses.insert(mid.clone(), addr);
+        }
     }
 
     // Pass 2: Parse each page's Template Data and Static Graphic Data
@@ -1857,6 +1998,7 @@ pub fn parse_panelmate_print_report(text: &str) -> ProjectSchema {
         },
         messages,
         message_styles,
+        message_addresses,
         alarms: Vec::new(),
         pages: ordered_pages,
     }
@@ -1955,5 +2097,57 @@ mod tests {
         assert_eq!(ro.name, "LINE\nSPEED");
         assert_eq!(ro.value_expression.as_deref(), Some("N7:24 / 100"));
         assert_eq!(ro.options.get("write_address").and_then(|v| v.as_str()), Some("AUX.F8:10"));
+    }
+
+    #[test]
+    fn extracts_leading_plc_addresses_from_message_library() {
+        assert_eq!(
+            split_leading_plc_address("B353/223 Station 1 Disable Relay Not Reset A1SCR1"),
+            Some((
+                "B353/223".to_string(),
+                "Station 1 Disable Relay Not Reset A1SCR1".to_string()
+            ))
+        );
+        assert_eq!(
+            split_leading_plc_address("b3:0/7 - Emergency Stop Active"),
+            Some(("B3:0/7".to_string(), "Emergency Stop Active".to_string()))
+        );
+        assert_eq!(
+            split_leading_plc_address("I:012/4: Safety Gate Open"),
+            Some(("I:012/4".to_string(), "Safety Gate Open".to_string()))
+        );
+        assert_eq!(
+            split_leading_plc_address("BOT.T4:0.DN Timeout Fault"),
+            Some(("BOT.T4:0.DN".to_string(), "Timeout Fault".to_string()))
+        );
+        // Should not false-positive on normal English words or bare addresses
+        assert_eq!(split_leading_plc_address("Modes Alarm Master Emergency Stop"), None);
+        assert_eq!(split_leading_plc_address("NO/1 Valve Fault"), None);
+        assert_eq!(split_leading_plc_address("IN: Auto Mode"), None);
+        assert_eq!(split_leading_plc_address("ON/OFF Switch"), None);
+        assert_eq!(split_leading_plc_address("B3:0/7"), None);
+
+        let report = "\
+                                                                                  Configuration Information
+   Configuration Name: ALARM_ADDR.PPS
+   Message Library
+      10 Screen  Normal        7       4 B353/223 Station 1 Disable Relay
+      11 Screen  Normal        7       4 Modes Alarm Master E-Stop
+   Template Data
+";
+        let proj = parse_panelmate_print_report(report);
+        assert_eq!(
+            proj.messages.get("10").map(String::as_str),
+            Some("Station 1 Disable Relay")
+        );
+        assert_eq!(
+            proj.message_addresses.get("10").map(String::as_str),
+            Some("B353/223")
+        );
+        assert_eq!(
+            proj.messages.get("11").map(String::as_str),
+            Some("Modes Alarm Master E-Stop")
+        );
+        assert_eq!(proj.message_addresses.get("11"), None);
     }
 }

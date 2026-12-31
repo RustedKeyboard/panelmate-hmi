@@ -267,6 +267,30 @@ def _parse_int_safe(val: str | None, default: int = 0) -> int:
     return int(m.group(0)) if m else default
 
 
+_LEADING_PLC_ADDR_RE = re.compile(
+    r"^\s*"
+    r"((?:[A-Za-z0-9_]+\.)?"
+    r"(?:[IOio]\d*:\d+(?:\.[A-Za-z]+)?(?:/\d+)?|[BNFSTCbnfstc]\d+(?::\d+(?:\.[A-Za-z]+)?(?:/\d+)?|/\d+)))"
+    r"(?:\s+(?:[-:]\s+)?|[-:]\s+)"
+    r"(.+)$"
+)
+
+
+def split_leading_plc_address(text: str) -> tuple[str | None, str]:
+    """Extract an optional leading PLC address from a PanelMate Message Library entry.
+
+    Example: ``"B353/223 Station 1 Disable Relay"`` -> ``("B353/223", "Station 1 Disable Relay")``.
+    """
+    m = _LEADING_PLC_ADDR_RE.match(text or "")
+    if not m:
+        return None, (text or "").strip()
+    addr = m.group(1).strip().upper()
+    rest = m.group(2).strip()
+    if not rest:
+        return None, (text or "").strip()
+    return addr, rest
+
+
 def parse_panelmate_print_report(text: str) -> ProjectSchema:
     """Parse a real PanelMate Power Pro Configuration Report plain-text printout."""
     lines = [l.rstrip("\r\n") for l in text.splitlines()]
@@ -278,6 +302,7 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
     raw_page_change_from_plc = ""
     messages: dict[str, str] = {}
     message_styles: dict[str, dict[str, str]] = {}
+    message_addresses: dict[str, str] = {}
     page_directory: dict[int, str] = {}
 
     # Pass 1: Extract global metadata, Page Directory, and Message Library
@@ -348,6 +373,14 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
                 if not stripped.startswith("Message Library") and "Configuration Information" not in stripped:
                     messages[last_msg_id] = (messages[last_msg_id] + " " + stripped).strip()
         i += 1
+
+    # Post-process completed Message Library entries to move leading PLC addresses
+    # (e.g. "B353/223 Station 1...") into message_addresses for right-side display.
+    for mid, raw_msg in list(messages.items()):
+        addr, clean_text = split_leading_plc_address(raw_msg)
+        if addr:
+            messages[mid] = clean_text
+            message_addresses[mid] = addr
 
     # Pass 2: Parse each page's Template Data and Static Graphic Data
     pages_by_num: dict[int, PageDef] = {}
@@ -966,6 +999,7 @@ def parse_panelmate_print_report(text: str) -> ProjectSchema:
         ),
         messages=messages,
         message_styles=message_styles,
+        message_addresses=message_addresses,
         alarms=[],
         pages=ordered_pages,
     )

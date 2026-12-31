@@ -531,9 +531,17 @@ impl DemandPoller {
                                 .and_then(|s| s.get("bg"))
                                 .map(String::as_str)
                                 .unwrap_or("#0f172a");
+                            let plc_addr = self
+                                .project
+                                .message_addresses
+                                .get(&msg_key)
+                                .map(|s| JsonValue::from(s.as_str()))
+                                .unwrap_or(JsonValue::Null);
                             matched_state = Some(JsonValue::from_pairs([
                                 ("index", JsonValue::Int(0)),
                                 ("label", JsonValue::from(msg_txt.as_str())),
+                                ("message_id", JsonValue::from(msg_key.as_str())),
+                                ("plc_address", plc_addr),
                                 ("fg", JsonValue::from(fg)),
                                 ("bg", JsonValue::from(bg)),
                                 ("blink", JsonValue::Bool(false)),
@@ -916,6 +924,7 @@ mod tests {
             alarms: vec![],
             messages: BTreeMap::new(),
             message_styles: BTreeMap::new(),
+            message_addresses: BTreeMap::new(),
         });
         let driver: Arc<dyn PlcDriver> = Arc::new(MockDriver::new(false, true));
         driver.connect().unwrap();
@@ -1013,6 +1022,7 @@ mod tests {
             alarms: vec![],
             messages: BTreeMap::new(),
             message_styles: BTreeMap::new(),
+            message_addresses: BTreeMap::new(),
         })
     }
 
@@ -1113,6 +1123,99 @@ mod tests {
         );
         let echoed = driver.read(&["N452:0".to_string()]).unwrap();
         assert_eq!(echoed.get("N452:0").and_then(|v| v.as_i64()), Some(12));
+
+        let _ = std::fs::remove_file(&log_path);
+    }
+
+    #[test]
+    fn message_display_snapshot_includes_message_id_and_plc_address() {
+        use crate::converter::schema::TemplateDef;
+        let mut messages = BTreeMap::new();
+        messages.insert("10".to_string(), "Master E-Stop Not Reset".to_string());
+        messages.insert("11".to_string(), "Safety Mat Tripped".to_string());
+        let mut message_addresses = BTreeMap::new();
+        message_addresses.insert("10".to_string(), "B353/223".to_string());
+        let mut opts = BTreeMap::new();
+        opts.insert("message_display".to_string(), JsonValue::Bool(true));
+
+        let project = Arc::new(ProjectSchema {
+            schema_version: "1.0".to_string(),
+            metadata: ProjectMetadata {
+                name: "AlarmAddrTest".to_string(),
+                default_page_id: "page_32".to_string(),
+                ..Default::default()
+            },
+            messages,
+            message_styles: BTreeMap::new(),
+            message_addresses,
+            alarms: vec![],
+            pages: vec![PageDef {
+                id: "page_32".to_string(),
+                number: 32,
+                title: "Alarm Screen".to_string(),
+                layout_mode: "pixel".to_string(),
+                templates: vec![
+                    TemplateDef {
+                        id: "row_1".to_string(),
+                        tpl_type: "indicator".to_string(),
+                        name: "Alarm Row 1".to_string(),
+                        x: 4,
+                        y: 20,
+                        w: 592,
+                        h: 16,
+                        z_index: 1,
+                        tags: vec!["N453:60".to_string()],
+                        value_expression: Some("N453:60+10".to_string()),
+                        states: vec![],
+                        action: None,
+                        options: opts.clone(),
+                    },
+                    TemplateDef {
+                        id: "row_2".to_string(),
+                        tpl_type: "indicator".to_string(),
+                        name: "Alarm Row 2".to_string(),
+                        x: 4,
+                        y: 40,
+                        w: 592,
+                        h: 16,
+                        z_index: 2,
+                        tags: vec!["N453:61".to_string()],
+                        value_expression: Some("N453:61+10".to_string()),
+                        states: vec![],
+                        action: None,
+                        options: opts,
+                    },
+                ],
+                ..Default::default()
+            }],
+        });
+
+        let driver = Arc::new(MockDriver::new(false, false));
+        driver.connect().unwrap();
+        driver.write("N453:60", &JsonValue::Int(0)).unwrap(); // 0 + 10 = 10 -> has B353/223
+        driver.write("N453:61", &JsonValue::Int(1)).unwrap(); // 1 + 10 = 11 -> no addr
+
+        let log_path = std::env::temp_dir().join(format!(
+            "pm_msg_addr_test_{}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&log_path);
+        let logger = Arc::new(HmiLogger::new(&log_path));
+        let drv_trait: Arc<dyn PlcDriver> = driver.clone();
+        let poller = DemandPoller::new(project, drv_trait, logger, 200, 1000);
+        poller.register_client("c1", "page_32", Arc::new(|_| true));
+        poller.poll_once();
+
+        let snap = poller.evaluate_page_snapshot("page_32");
+        let r1 = snap.get("templates").unwrap().get("row_1").unwrap().get("state").unwrap();
+        assert_eq!(r1.get_str("label"), Some("Master E-Stop Not Reset"));
+        assert_eq!(r1.get_str("message_id"), Some("10"));
+        assert_eq!(r1.get_str("plc_address"), Some("B353/223"));
+
+        let r2 = snap.get("templates").unwrap().get("row_2").unwrap().get("state").unwrap();
+        assert_eq!(r2.get_str("label"), Some("Safety Mat Tripped"));
+        assert_eq!(r2.get_str("message_id"), Some("11"));
+        assert_eq!(r2.get("plc_address"), Some(&JsonValue::Null));
 
         let _ = std::fs::remove_file(&log_path);
     }
